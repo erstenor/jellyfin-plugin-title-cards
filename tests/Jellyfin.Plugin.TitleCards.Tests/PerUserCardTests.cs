@@ -369,7 +369,9 @@ public sealed class PerUserCardTests : IDisposable
         var once = WebClientInjection.AddScript(new TransformationContents { Contents = "<!doctype html><html><body><div></div></body></html>" });
         var twice = WebClientInjection.AddScript(new TransformationContents { Contents = once });
 
-        Assert.Contains("TitleCards/ClientScript\"></script></body>", once, StringComparison.Ordinal);
+        Assert.Contains("TitleCards/ClientScript?v=", once, StringComparison.Ordinal);
+        Assert.EndsWith(WebClientInjection.ScriptTag + "</body></html>", once, StringComparison.Ordinal);
+        Assert.Matches(@"ClientScript\?v=\d+\.\d+\.\d+\.\d+""", once); // the plugin version, so an update changes the address
         Assert.Equal(once, twice);
     }
 }

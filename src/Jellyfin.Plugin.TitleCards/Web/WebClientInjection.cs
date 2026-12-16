@@ -35,7 +35,12 @@ public sealed class WebClientInjection : IScheduledTask, IConfigurableScheduledT
     /// </summary>
     public const string FileNamePattern = "index.html";
 
-    private const string ScriptTag = "<script defer src=\"../TitleCards/ClientScript\"></script>";
+    /// <summary>
+    /// The script tag. Its address carries the plugin version, so after an update browsers and apps
+    /// fetch the new script instead of reusing a copy of the old one.
+    /// </summary>
+    internal static readonly string ScriptTag =
+        $"<script defer src=\"../TitleCards/ClientScript?v={typeof(WebClientInjection).Assembly.GetName().Version}\"></script>";
     private static readonly Guid TransformationId = Guid.Parse("4b0c7f0e-5d6a-4a35-9c4e-6f1d2b8e7a91");
 
     private readonly ILogger<WebClientInjection> _logger;

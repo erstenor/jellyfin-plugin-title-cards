@@ -255,7 +255,14 @@ public partial class TitleCardsController : ControllerBase
     public ActionResult GetClientScript()
     {
         var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("title-cards-client.js");
-        return stream is null ? NotFound() : File(stream, "application/javascript; charset=utf-8");
+        if (stream is null)
+        {
+            return NotFound();
+        }
+
+        // Checked with the server on every load, so a plugin update reaches browsers straight away.
+        Response.Headers.CacheControl = "no-cache";
+        return File(stream, "application/javascript; charset=utf-8");
     }
 
     private Guid? CurrentUser()
