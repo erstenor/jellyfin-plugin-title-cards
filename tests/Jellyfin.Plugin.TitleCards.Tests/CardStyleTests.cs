@@ -178,6 +178,15 @@ public sealed class CardStyleTests : IDisposable
     private static void WriteExamples(string output, string? full, List<CardCandidate> posters, List<CardCandidate> backdrops)
     {
         using var images = new CardImages(null!, null, NullLogger.Instance);
+
+        // Jellyfin's own library image, for the "Jellyfin's images" choice: one backdrop under the
+        // same darkening and title, which is the recipe the cards copy.
+        var single = CardStyleRenderer.Pick(CardStyle.Grid, [backdrops[2]], images, null, seed: 7);
+        using (var jellyfin = CardStyleRenderer.Render(single, images, "Library", cropToFill: false))
+        {
+            WriteExample(output, full, "jellyfin", jellyfin);
+        }
+
         foreach (var info in CardStyles.All)
         {
             var pick = CardStyleRenderer.Pick(info.Style, info.UsesPosters ? posters : backdrops, images, null, seed: 7);
@@ -185,20 +194,97 @@ public sealed class CardStyleTests : IDisposable
             foreach (var (title, suffix) in new[] { ((string?)"Library", string.Empty), (null, "-plain") })
             {
                 using var card = CardStyleRenderer.Render(pick, images, title, cropToFill: false);
-                if (!string.IsNullOrEmpty(full))
-                {
-                    Directory.CreateDirectory(full);
-                    File.WriteAllBytes(Path.Combine(full, info.Key + suffix + ".png"), CardRenderer.EncodePng(card));
-                }
-
-                using var small = card.Resize(new SKImageInfo(400, 225), new SKSamplingOptions(SKCubicResampler.Mitchell));
-                using var encoded = SKImage.FromBitmap(small).Encode(SKEncodedImageFormat.Jpeg, 82);
-                File.WriteAllBytes(Path.Combine(output, info.Key + suffix + ".jpg"), encoded.ToArray());
+                WriteExample(output, full, info.Key + suffix, card);
             }
         }
     }
 
+    private static void WriteExample(string output, string? full, string name, SKBitmap card)
+    {
+        if (!string.IsNullOrEmpty(full))
+        {
+            Directory.CreateDirectory(full);
+            File.WriteAllBytes(Path.Combine(full, name + ".png"), CardRenderer.EncodePng(card));
+        }
+
+        using var small = card.Resize(new SKImageInfo(400, 225), new SKSamplingOptions(SKCubicResampler.Mitchell));
+        using var encoded = SKImage.FromBitmap(small).Encode(SKEncodedImageFormat.Jpeg, 82);
+        File.WriteAllBytes(Path.Combine(output, name + ".jpg"), encoded.ToArray());
+    }
+
     public static TheoryData<CardStyle> Styles() => [.. Enum.GetValues<CardStyle>()];
+
+    [Fact]
+    public void ThePictureIsRecognisedAtAnotherSizeButOtherPicturesAreNot()
+    {
+        using var picture = Picture(1, 600, 600);
+        using var smaller = Picture(1, 300, 300);
+        using var other = Picture(2, 600, 600);
+
+        var hash = CardImages.DifferenceHash(picture);
+        Assert.True(ulong.PopCount(hash ^ CardImages.DifferenceHash(smaller)) <= CardImages.SameImageBits);
+        Assert.True(ulong.PopCount(hash ^ CardImages.DifferenceHash(other)) > CardImages.SameImageBits);
+    }
+
+    [Fact]
+    public void TheSamePictureSavedTwiceIsUsedOnceOnACard()
+    {
+        // Two albums sharing one cover, saved as two files at different sizes.
+        var shared = Path.Combine(_root, "shared-a.png");
+        var copy = Path.Combine(_root, "shared-b.png");
+        using (var big = Picture(99, 600, 600))
+        {
+            File.WriteAllBytes(shared, CardRenderer.EncodePng(big));
+        }
+
+        using (var small = Picture(99, 400, 400))
+        {
+            File.WriteAllBytes(copy, CardRenderer.EncodePng(small));
+        }
+
+        List<CardCandidate> candidates =
+        [
+            new(Guid.NewGuid(), "Album A", shared),
+            new(Guid.NewGuid(), "Album B", copy),
+            .. Images("album", 6, 500, 500),
+        ];
+        using var images = new CardImages(null!, null, NullLogger.Instance);
+        foreach (var style in Enum.GetValues<CardStyle>().Where(style => style != CardStyle.PosterWall))
+        {
+            var pick = CardStyleRenderer.Pick(style, candidates, images, null, seed: 1);
+            Assert.False(pick.IsEmpty, style.ToString());
+            var names = pick.Slots.Select(slot => slot.Candidate.Name).ToList();
+            Assert.Contains("Album A", names);
+            Assert.DoesNotContain("Album B", names);
+        }
+    }
+
+    [Fact]
+    public void TilePickerSkipsCandidatesThatMatchOneAlreadyPlaced()
+    {
+        string[] candidates = ["a", "a2", "b", "c", "d"];
+        var placed = TilePicker.Pick(candidates, new Box(0, 0, 1, 1), (_, _) => [], (x, y) => x[0] == y[0]);
+        Assert.Equal(["a", "b", "c", "d"], placed.Select(entry => entry.Candidate));
+    }
+
+    // A picture of its own for each seed: blocks of colour, so fingerprints tell them apart.
+    private static SKBitmap Picture(int seed, int width, int height)
+    {
+        var random = new Random(seed);
+        var bitmap = new SKBitmap(width, height);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(new SKColor((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256)));
+        using var paint = new SKPaint();
+        for (var block = 0; block < 12; block++)
+        {
+            paint.Color = new SKColor((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256));
+            var x = (float)random.NextDouble();
+            var y = (float)random.NextDouble();
+            canvas.DrawRect(x * width, y * height, (0.15f + (0.35f * (float)random.NextDouble())) * width, (0.15f + (0.35f * (float)random.NextDouble())) * height, paint);
+        }
+
+        return bitmap;
+    }
 
     private List<CardCandidate> Images(string name, int count, int width, int height)
     {
@@ -208,12 +294,7 @@ public sealed class CardStyleTests : IDisposable
             var path = Path.Combine(_root, $"{name}{i}.png");
             if (!File.Exists(path))
             {
-                using var bitmap = new SKBitmap(width, height);
-                using (var canvas = new SKCanvas(bitmap))
-                {
-                    canvas.Clear(new SKColor((byte)(40 + (i * 13)), (byte)(200 - (i * 9)), (byte)(90 + (i * 7))));
-                }
-
+                using var bitmap = Picture(i, width, height);
                 File.WriteAllBytes(path, CardRenderer.EncodePng(bitmap));
             }
 

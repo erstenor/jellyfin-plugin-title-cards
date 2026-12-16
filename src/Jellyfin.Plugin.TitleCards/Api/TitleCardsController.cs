@@ -2,7 +2,10 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using Jellyfin.Plugin.TitleCards.Cards;
 using Jellyfin.Plugin.TitleCards.Preferences;
+using Jellyfin.Plugin.TitleCards.ScheduledTasks;
+using Jellyfin.Plugin.TitleCards.Web;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -19,9 +22,14 @@ public partial class TitleCardsController : ControllerBase
 {
     private const string UserIdClaim = "Jellyfin-UserId";
 
+    /// <summary>The settings' key for Jellyfin's own library images (title cards off).</summary>
+    private const string JellyfinKey = "jellyfin";
+
     private readonly UserPreferenceStore _preferences;
     private readonly IUserManager _userManager;
     private readonly ChangeMonitor _monitor;
+    private readonly WebClientStatus _webClient;
+    private readonly ITaskManager _taskManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TitleCardsController"/> class.
@@ -29,11 +37,15 @@ public partial class TitleCardsController : ControllerBase
     /// <param name="preferences">Per-user choices.</param>
     /// <param name="userManager">User manager.</param>
     /// <param name="monitor">Builds cards for newly chosen looks.</param>
-    public TitleCardsController(UserPreferenceStore preferences, IUserManager userManager, ChangeMonitor monitor)
+    /// <param name="webClient">Whether the web client shows the choices.</param>
+    /// <param name="taskManager">Runs the refresh task on request.</param>
+    public TitleCardsController(UserPreferenceStore preferences, IUserManager userManager, ChangeMonitor monitor, WebClientStatus webClient, ITaskManager taskManager)
     {
         _preferences = preferences;
         _userManager = userManager;
         _monitor = monitor;
+        _webClient = webClient;
+        _taskManager = taskManager;
     }
 
     /// <summary>
@@ -143,14 +155,67 @@ public partial class TitleCardsController : ControllerBase
     }
 
     /// <summary>
-    /// The card styles, in the order the settings show them.
+    /// Rebuilds every card now, as the nightly refresh does (Scheduled Tasks &gt; Refresh title cards).
     /// </summary>
-    /// <returns>Each style's key, name and description.</returns>
+    /// <returns>No content; the task runs in the background.</returns>
+    [HttpPost("Refresh")]
+    [Authorize(Policy = "RequiresElevation")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult Refresh()
+    {
+        _taskManager.QueueScheduledTask<RefreshTitleCardsTask>();
+        return NoContent();
+    }
+
+    /// <summary>
+    /// What a browser found on Settings &gt; Display: whether it could show the choices there.
+    /// </summary>
+    /// <param name="report">The report.</param>
+    /// <returns>No content.</returns>
+    [HttpPost("ClientReport")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult ReportClient([FromBody] ClientReportRequest report)
+    {
+        _webClient.Report(report.Shown, report.Detail);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Whether the web client shows the choices, for the plugin's settings page.
+    /// </summary>
+    /// <returns>The status.</returns>
+    [HttpGet("ClientStatus")]
+    [Authorize(Policy = "RequiresElevation")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<ClientStatusDto> GetClientStatus() => new ClientStatusDto
+    {
+        ScriptAdded = _webClient.ScriptAdded,
+        LastShown = _webClient.LastShown,
+        LastMissing = _webClient.LastMissing,
+        IsMissing = _webClient.IsMissing,
+        MissingDetail = _webClient.MissingDetail,
+    };
+
+    /// <summary>
+    /// The choices for a user's library images, in the order the settings show them: Jellyfin's
+    /// own images (key "jellyfin", the same as turning title cards off), then the card styles.
+    /// </summary>
+    /// <returns>Each choice's key, name and description.</returns>
     [HttpGet("Styles")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<IEnumerable<StyleDto>> GetStyles()
-        => CardStyles.All.Select(info => new StyleDto { Key = info.Key, Label = info.Label, Description = info.Description }).ToList();
+        => new List<StyleDto>
+        {
+            new StyleDto
+            {
+                Key = JellyfinKey,
+                Label = "Jellyfin's images",
+                Description = "Jellyfin's own library images: one backdrop with the library name, made and refreshed by Jellyfin. No title cards.",
+                IsJellyfin = true,
+            },
+        }.Concat(CardStyles.All.Select(info => new StyleDto { Key = info.Key, Label = info.Label, Description = info.Description })).ToList();
 
     /// <summary>
     /// An example card for a style, drawn from public domain artwork, for the settings pages.
@@ -164,7 +229,7 @@ public partial class TitleCardsController : ControllerBase
     public ActionResult GetExample([FromRoute] string name)
     {
         var match = ExampleName().Match(name);
-        if (!match.Success || CardStyles.Parse(match.Groups[1].Value) is null)
+        if (!match.Success || (CardStyles.Parse(match.Groups[1].Value) is null && match.Groups[1].Value != JellyfinKey))
         {
             return NotFound();
         }
@@ -201,6 +266,39 @@ public partial class TitleCardsController : ControllerBase
 }
 
 /// <summary>
+/// What the web client script found on Settings &gt; Display.
+/// </summary>
+public sealed class ClientReportRequest
+{
+    /// <summary>Gets or sets a value indicating whether the choices were shown.</summary>
+    public bool Shown { get; set; }
+
+    /// <summary>Gets or sets, when they weren't, what the page looked like (for a bug report).</summary>
+    public string? Detail { get; set; }
+}
+
+/// <summary>
+/// Whether the web client shows the Title Cards choices.
+/// </summary>
+public sealed class ClientStatusDto
+{
+    /// <summary>Gets or sets a value indicating whether the script was added to the web client (File Transformation is installed).</summary>
+    public bool ScriptAdded { get; set; }
+
+    /// <summary>Gets or sets when a browser last showed the choices.</summary>
+    public DateTime? LastShown { get; set; }
+
+    /// <summary>Gets or sets when a browser last found no place for them.</summary>
+    public DateTime? LastMissing { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the latest report is of them missing.</summary>
+    public bool IsMissing { get; set; }
+
+    /// <summary>Gets or sets what the page looked like when they were missing.</summary>
+    public string? MissingDetail { get; set; }
+}
+
+/// <summary>
 /// A card style as the settings pages show it.
 /// </summary>
 public sealed class StyleDto
@@ -213,6 +311,9 @@ public sealed class StyleDto
 
     /// <summary>Gets or sets one line on what it looks like.</summary>
     public string Description { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets a value indicating whether this is Jellyfin's own images (title cards off) rather than a style.</summary>
+    public bool IsJellyfin { get; set; }
 }
 
 /// <summary>

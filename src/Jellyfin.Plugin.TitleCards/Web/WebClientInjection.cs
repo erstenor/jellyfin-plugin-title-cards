@@ -39,12 +39,18 @@ public sealed class WebClientInjection : IScheduledTask, IConfigurableScheduledT
     private static readonly Guid TransformationId = Guid.Parse("4b0c7f0e-5d6a-4a35-9c4e-6f1d2b8e7a91");
 
     private readonly ILogger<WebClientInjection> _logger;
+    private readonly WebClientStatus _status;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WebClientInjection"/> class.
     /// </summary>
     /// <param name="logger">Logger.</param>
-    public WebClientInjection(ILogger<WebClientInjection> logger) => _logger = logger;
+    /// <param name="status">Where the outcome is recorded for the settings page.</param>
+    public WebClientInjection(ILogger<WebClientInjection> logger, WebClientStatus status)
+    {
+        _logger = logger;
+        _status = status;
+    }
 
     /// <summary>
     /// File Transformation callback: adds the script tag to index.html.
@@ -117,6 +123,7 @@ public sealed class WebClientInjection : IScheduledTask, IConfigurableScheduledT
                 ["callbackMethod"] = nameof(AddScript),
             });
             register.Invoke(null, [parse.Invoke(null, [payload])]);
+            _status.MarkScriptAdded();
             _logger.LogInformation("Title Cards: added the title cards setting to the web client (Settings > Display)");
         }
         catch (Exception ex)

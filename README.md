@@ -13,15 +13,16 @@ book covers are cropped to fill their tiles; the choices apply in all their apps
 apps (tested with Android TV / Fire TV). Jellyfin's own images are left untouched and keep
 refreshing as usual.
 
-**Status:** 0.4, an early release for Jellyfin 12.2 and later (tested on 12.4). It runs on one server so far, so
+**Status:** 0.5, an early release for Jellyfin 12.2 and later (tested on 12.4). It runs on one server so far, so
 [feedback and issues](https://github.com/erstenor/jellyfin-plugin-title-cards/issues) are very
 welcome.
 
 ## Screenshots
 
-Cards for Live TV, shows, movies, collections, recordings (DVR) and a grouped "TV Shows" view:
+Cards for Live TV, shows, movies, collections, recordings (DVR) and a grouped "TV Shows" view, in
+each of the eight [card styles](#card-styles) in turn:
 
-![Title cards for Live TV, Shows, Movies, Collections, DVR and a grouped TV Shows view](docs/images/gallery.jpg)
+![Title cards for Live TV, Shows, Movies, Collections, DVR and a grouped TV Shows view, cycling through the eight card styles](docs/images/hero-styles.webp)
 
 What Jellyfin shows by default (top) and Title Cards (bottom). Jellyfin generates a single-backdrop
 image for most libraries and none for Live TV, which gets a plain colored card with an icon. The
@@ -59,10 +60,10 @@ welcome.
 
 ## Card styles
 
-Each user picks a style from a gallery of examples in **Settings > Display** (see
-[Who sees title cards](#who-sees-title-cards)), and admins pick the default on the plugin's
-[settings page](#settings). The first four are built from backdrops, the last four from posters and covers
-(album covers make square slots, books and films 2:3):
+Each user picks a style from a gallery of examples in **Settings > Display**, or Jellyfin's own
+images instead (see [Who sees title cards](#who-sees-title-cards)), and admins pick the default
+on the plugin's [settings page](#settings). The first four styles are built from backdrops, the
+last four from posters and covers (album covers make square slots, books and films 2:3):
 
 ![The eight card styles](docs/images/card-styles.jpg)
 
@@ -141,7 +142,8 @@ For each view any enabled user sees on the home screen (once each):
    one playlist at a time in turn, rather than the mosaic image Jellyfin makes for each playlist;
    a playlist with none of these falls back to its own image. Audiobooks stored as one file per
    chapter (which Jellyfin lists as one item per chapter) use their book folder's cover, so each
-   book counts once, whichever chapter is sampled. No image is used twice on a card.
+   book counts once, whichever chapter is sampled. No picture is used twice on a card, even
+   when two items share it as separate files (two albums with the same cover, say).
 2. **Live TV** uses programs airing now (sports optional; their team-logo graphics clash with
    the title). Its artwork is each program's image from your guide data (the XMLTV `<icon>`
    element, or Schedules Direct's program images). Jellyfin doesn't look guide artwork up
@@ -185,14 +187,15 @@ text detector.
 
 ### Who sees title cards
 
-Each user sees either title cards or Jellyfin's own library images, and chooses the cards' style,
-whether they carry the library name, and whether covers in them are cropped:
+Each user chooses their home screen library images: Jellyfin's own, or title cards in one of the
+eight styles. For title cards, they also choose whether the cards carry the library name and
+whether covers in them are cropped:
 
-- **Users choose for themselves** in the web client under **Settings > Display**: **Show title
-  cards**, **Title card style** (a gallery of example cards; click one to choose it), **Show
-  library names on title cards**, and **Crop covers to fill their tiles** (album, book and
-  audiobook covers fill their tiles edge to edge, losing their top and bottom; off, each cover is
-  shown whole on a blurred copy of itself). The choices are saved on the server, so they apply in every app the user signs
+- **Users choose for themselves** in the web client under **Settings > Display**: **Home screen
+  library images** (a gallery with an example of Jellyfin's images and of each style; click one
+  to choose it), **Show library names on title cards**, and **Crop covers to fill their tiles**
+  (album, book and audiobook covers fill their tiles edge to edge, losing their top and bottom;
+  off, each cover is shown whole on a blurred copy of itself). The choices are saved on the server, so they apply in every app the user signs
   in to, including TV apps, which have no settings of their own: set them once in a browser.
   Tested with the web client and Android TV / Fire TV; other apps get the same server replies,
   and reports from them are welcome. The settings need the
@@ -200,16 +203,17 @@ whether they carry the library name, and whether covers in them are cropped:
   plugin to appear in the web client; without it, everything else works the same.
 - **Admins can set them for users** under **Per-user choices** on the plugin's settings page,
   with or without File Transformation.
-- **Everyone else** follows the server defaults: **Show title cards to users who haven't chosen**
-  (on), **Card style for users who haven't chosen** (Grid), **Show library names on cards for
-  users who haven't chosen** (on) and **Crop covers to fill their tiles for users who haven't
-  chosen** (off).
+- **Everyone else** follows the defaults set on the plugin's settings page: **Library images
+  for users who haven't chosen** (Grid; or Jellyfin's images, to make title cards opt-in),
+  **Show library names on cards for users who haven't chosen** (on) and **Crop covers to fill
+  their tiles for users who haven't chosen** (off). Each setting says when it's following one of
+  these defaults, and what the default is.
 
-In **Settings > Display**, each user sees the four choices together: the style gallery shows an
-example of each style, switching to versions without the library name when that's turned off,
-and a click saves the choice.
+In **Settings > Display**, each user sees the three choices together. The gallery's examples
+switch to versions without the library name when that's turned off, and a click saves the
+choice:
 
-![Show title cards, the Title card style gallery, Show library names and Crop covers in Settings > Display](docs/images/display-setting.png)
+![The Home screen library images gallery, Show library names and Crop covers in Settings > Display](docs/images/display-setting.png)
 
 How it works: a library's own image stays Jellyfin's, generated and refreshed by Jellyfin as
 usual. When the server lists libraries for a user who sees title cards (the home screen's
@@ -219,7 +223,7 @@ app loads the home screen; an app that has the images cached may need to be rest
 one had before is built about 20 seconds after it's chosen; until then the user sees the nearest
 card there is (the uncropped version, then the grid).
 
-Users who turn cards off see exactly what Jellyfin shows without the plugin: one backdrop with
+Users who choose Jellyfin's images see exactly what Jellyfin shows without the plugin: one backdrop with
 the library name for most libraries, a strip of posters for Collections and Playlists (whose
 items have posters rather than backdrops), and for Live TV the app's plain icon card, or an image
 you upload for Live TV under its Edit Images.
@@ -228,24 +232,32 @@ you upload for Live TV under its Edit Images.
 
 Dashboard > Plugins > Title Cards (also listed under Plugins in the dashboard's side menu):
 
-- **Show title cards to users who haven't chosen** (on)
-- **Card style for users who haven't chosen** (Grid), a gallery of example cards
+- **Library images for users who haven't chosen** (Grid), the same gallery as users see, with
+  Jellyfin's images as the first choice
 - **Show library names on cards for users who haven't chosen** (on)
 - **Crop covers to fill their tiles for users who haven't chosen** (off). Cropped covers keep
   their middle: a square cover the middle 56% of its height, a portrait book cover about 37%.
-- **Per-user choices**: each user's *Title cards*, *Style*, *Library name* and *Crop covers*,
-  each *Server default* or the user's own choice, with a summary (including the styles in use),
+- **Per-user choices**: each user's *Library images* (Jellyfin's images or a style), *Library
+  name* and *Crop covers*, each *Default (...)*, which follows the setting above and shows its
+  current value, or the user's own choice, with a summary (including the styles in use),
   a search box and a filter to show only users with their own setting, for servers with many
   users
 - **Exclude text from behind the title** (on)
 - **Leave sports out of Live TV cards** (on)
 - **Build cards as soon as home settings or libraries change** (on)
+- **Rebuild all cards now**: redraws every card in use with fresh artwork, as the nightly refresh
+  does (useful after changing the text or sports setting)
+
+If a browser opens **Settings > Display** and can't find the place where the Title Cards choices
+go (a Jellyfin web client update can change that page), the settings page shows a warning with
+details to report, and users' choices can still be set under **Per-user choices**. It also says
+so when File Transformation isn't installed.
 
 ![Title Cards settings page, with the default style gallery and per-user Style and Library name columns (sample users)](docs/images/settings.png)
 
 Schedules are changed under Scheduled Tasks like any other task. Choosing a look someone already
 uses takes effect straight away; a new one is built about 20 seconds later. After changing the text or
-sports setting, run *Refresh title cards* to redraw existing cards straight away.
+sports setting, press **Rebuild all cards now** to redraw existing cards straight away.
 
 ### Fonts
 
@@ -360,6 +372,11 @@ Please judge the code on its merits and report anything that looks wrong; issues
 are welcome whether or not you use AI tools yourself.
 
 ## Image credits
+
+The Live TV, Shows, Movies, Collections, DVR and TV Shows cards in the screenshots at the top
+use artwork from the developer's own library, which belongs to its respective owners. Public
+domain sources were used wherever possible, but the developer's library doesn't include enough
+public domain film and TV content to fill those cards.
 
 The example cards in [Card styles](#card-styles) and on the settings pages use public domain
 artwork: book covers from [Standard Ebooks](https://standardebooks.org/) (CC0; the cover paintings

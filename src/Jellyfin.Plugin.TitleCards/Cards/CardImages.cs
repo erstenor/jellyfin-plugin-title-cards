@@ -20,6 +20,7 @@ public sealed class CardImages : IDisposable
     private readonly Dictionary<CardCandidate, SKBitmap?> _sources = [];
     private readonly Dictionary<(CardCandidate, int, int, int), SKBitmap> _tiles = [];
     private readonly Dictionary<(CardCandidate, int, int, bool), IReadOnlyList<Box>?> _text = [];
+    private readonly Dictionary<CardCandidate, ulong> _fingerprints = [];
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CardImages"/> class.
@@ -141,6 +142,68 @@ public sealed class CardImages : IDisposable
         return tile;
     }
 
+    /// <summary>Fingerprint bits two copies of one picture may differ in (resizing and recompression).</summary>
+    public const int SameImageBits = 6;
+
+    /// <summary>
+    /// Whether two candidates show the same picture, even when stored as different files (two
+    /// albums sharing a cover, an image saved at two sizes): their shapes match and their
+    /// fingerprints differ in at most <see cref="SameImageBits"/> of 64 bits.
+    /// </summary>
+    /// <param name="first">One candidate.</param>
+    /// <param name="second">The other.</param>
+    /// <returns>True when they look the same.</returns>
+    public bool LookAlike(CardCandidate first, CardCandidate second)
+    {
+        if (first == second)
+        {
+            return true;
+        }
+
+        if (Source(first) is not { } a || Source(second) is not { } b)
+        {
+            return false;
+        }
+
+        var shapes = ((float)a.Width / a.Height) / ((float)b.Width / b.Height);
+        return shapes is > 0.95f and < 1.05f
+            && ulong.PopCount(Fingerprint(first, a) ^ Fingerprint(second, b)) <= SameImageBits;
+    }
+
+    /// <summary>
+    /// A 64-bit difference hash of an image: shrunk to 9x8 grey pixels, one bit per pair of
+    /// neighbours, set where the left one is brighter. Unchanged by size and small colour shifts.
+    /// </summary>
+    /// <param name="image">The image.</param>
+    /// <returns>The fingerprint.</returns>
+    public static ulong DifferenceHash(SKBitmap image)
+    {
+        using var small = image.Resize(new SKImageInfo(9, 8, SKColorType.Rgba8888, SKAlphaType.Premul), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        if (small is null)
+        {
+            return 0;
+        }
+
+        ulong hash = 0;
+        var bit = 0;
+        for (var y = 0; y < 8; y++)
+        {
+            for (var x = 0; x < 8; x++)
+            {
+                if (Brightness(small.GetPixel(x, y)) > Brightness(small.GetPixel(x + 1, y)))
+                {
+                    hash |= 1UL << bit;
+                }
+
+                bit++;
+            }
+        }
+
+        return hash;
+
+        static float Brightness(SKColor colour) => (0.299f * colour.Red) + (0.587f * colour.Green) + (0.114f * colour.Blue);
+    }
+
     /// <summary>
     /// Whether a candidate's image loads (and has the shape the candidate requires).
     /// </summary>
@@ -187,6 +250,17 @@ public sealed class CardImages : IDisposable
         {
             bitmap?.Dispose();
         }
+    }
+
+    private ulong Fingerprint(CardCandidate candidate, SKBitmap source)
+    {
+        if (!_fingerprints.TryGetValue(candidate, out var fingerprint))
+        {
+            fingerprint = DifferenceHash(source);
+            _fingerprints[candidate] = fingerprint;
+        }
+
+        return fingerprint;
     }
 
     private SKBitmap? Source(CardCandidate candidate)

@@ -18,18 +18,9 @@
                         refresh nightly (Scheduled Tasks &gt; "Refresh title cards"); new views and libraries, and newly
                         chosen styles, get a card shortly after they appear.
                     </p>
-                    <div class="checkboxContainer checkboxContainer-withDescription">
-                        <label class="emby-checkbox-label">
-                            <input id="ShowTitleCardsByDefault" name="ShowTitleCardsByDefault" type="checkbox" is="emby-checkbox" />
-                            <span>Show title cards to users who haven't chosen</span>
-                        </label>
-                        <div class="fieldDescription checkboxFieldDescription">
-                            Users who turn title cards off see Jellyfin's own library images, refreshed by Jellyfin as
-                            usual. A user's choices apply in all their apps, including TV apps.
-                        </div>
-                    </div>
+                    <div id="TitleCardsClientStatus" class="titleCardsNotice" role="status" hidden></div>
                     <div class="verticalSection titleCardsStyles">
-                        <div class="titleCardsStylesLabel" id="TitleCardsStyleLabel">Card style for users who haven't chosen</div>
+                        <div class="titleCardsStylesLabel" id="TitleCardsStyleLabel">Library images for users who haven't chosen</div>
                         <div id="TitleCardsStyleGrid" class="titleCardsStylesGrid" role="radiogroup" aria-labelledby="TitleCardsStyleLabel"></div>
                         <div id="TitleCardsStyleHelp" class="fieldDescription"></div>
                     </div>
@@ -64,7 +55,7 @@
                             #TitleCardsUserTools { display: flex; flex-wrap: wrap; gap: 0.5em 1.5em; align-items: center; margin: 0.5em 0; }
                             #TitleCardsUserSearch { flex: 1 1 14em; min-width: 10em; padding: 0.5em; font: inherit; color: inherit; background: rgba(128, 128, 128, 0.15); border: 1px solid rgba(128, 128, 128, 0.4); border-radius: 0.2em; }
                             #TitleCardsUsers { max-height: 22em; overflow: auto; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.2em; margin-bottom: 2em; }
-                            .titleCardsUser { display: grid; grid-template-columns: minmax(6em, 1fr) repeat(4, 9.75em); min-width: 48em; align-items: center; gap: 0.75em; padding: 0.35em 0.75em; }
+                            .titleCardsUser { display: grid; grid-template-columns: minmax(6em, 1fr) 12em repeat(2, 9.75em); min-width: 42em; align-items: center; gap: 0.75em; padding: 0.35em 0.75em; }
                             .titleCardsUser:nth-child(even) { background: rgba(128, 128, 128, 0.08); }
                             .titleCardsUser.heading { font-size: 0.85em; opacity: 0.75; border-bottom: 1px solid rgba(128, 128, 128, 0.3); }
                             .titleCardsUser span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -75,13 +66,19 @@
                             #TitleCardsUsersEmpty { padding: 0.75em; opacity: 0.7; }
                             .titleCardsStyles { margin: 1em 0 1.5em; }
                             .titleCardsStylesLabel { margin-bottom: 0.5em; }
-                            .titleCardsStylesGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5em, 1fr)); gap: 0.75em; }
+                            .titleCardsStylesGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75em; }
+                            @media (max-width: 32em) { .titleCardsStylesGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
                             .titleCardsStyle { box-sizing: border-box; display: flex; flex-direction: column; gap: 0.4em; margin: 0; padding: 0.35em; font: inherit; color: inherit; text-align: center; cursor: pointer; background: rgba(128, 128, 128, 0.12); border: 2px solid transparent; border-radius: 0.4em; }
                             .titleCardsStyle:hover { background: rgba(128, 128, 128, 0.22); }
                             .titleCardsStyle:focus-visible { outline: 2px solid var(--theme-primary-color, #00a4dc); outline-offset: 2px; }
                             .titleCardsStyle[aria-checked="true"] { border-color: var(--theme-primary-color, #00a4dc); background: rgba(0, 164, 220, 0.15); }
                             .titleCardsStyle img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 0.25em; background: #111; }
                             .titleCardsStyle span { font-size: 0.9em; }
+                            .titleCardsNotice { margin: 1em 0; padding: 0.75em 1em; border-radius: 0.3em; border: 1px solid rgba(128, 128, 128, 0.4); background: rgba(128, 128, 128, 0.1); }
+                            .titleCardsNotice.warning { border-color: #e0a100; background: rgba(224, 161, 0, 0.12); }
+                            .titleCardsNotice code { font-size: 0.85em; word-break: break-word; }
+                            .titleCardsRefreshSection { margin-bottom: 1.5em; }
+                            .titleCardsRefreshRow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em 1em; margin: 0.5em 0; }
                         </style>
                         <div id="TitleCardsUserSummary" class="fieldDescription"></div>
                         <div id="TitleCardsUserTools">
@@ -122,6 +119,19 @@
                             card within about a minute instead of at the next scheduled check.
                         </div>
                     </div>
+                    <div class="verticalSection titleCardsRefreshSection">
+                        <h3 class="sectionTitle">Rebuild</h3>
+                        <div class="titleCardsRefreshRow">
+                            <button is="emby-button" type="button" id="TitleCardsRefresh" class="raised emby-button">
+                                <span>Rebuild all cards now</span>
+                            </button>
+                            <span id="TitleCardsRefreshResult" class="fieldDescription" role="status"></span>
+                        </div>
+                        <div class="fieldDescription">
+                            Redraws every card in use with fresh artwork, as the nightly refresh does. Useful after
+                            changing the text or sports setting. Progress shows under Scheduled Tasks &gt; Refresh title cards.
+                        </div>
+                    </div>
                     <div>
                         <button is="emby-button" type="submit" class="raised button-submit block emby-button">
                             <span>Save</span>
@@ -133,16 +143,24 @@
         <script type="text/javascript">
             var TitleCardsConfig = {
                 pluginUniqueId: 'c99c31b2-247e-4280-85a2-824757735f02',
-                fields: ['ShowTitleCardsByDefault', 'ShowTitleByDefault', 'CropToFill', 'EnableTextFilter', 'ExcludeSports', 'ReactToChanges'],
-                // The per-user choices, each with the server-wide default that applies when unset.
+                fields: ['ShowTitleByDefault', 'CropToFill', 'EnableTextFilter', 'ExcludeSports', 'ReactToChanges'],
+                // The per-user choices, each with the default above that applies when unset. "Look" is the
+                // library images: Jellyfin's own (title cards off) or a card style.
                 keys: [
-                    { key: 'ShowTitleCards', label: 'Title cards', fallback: '#ShowTitleCardsByDefault' },
-                    { key: 'Style', label: 'Style', styles: true },
+                    { key: 'Look', label: 'Library images', look: true },
                     { key: 'ShowTitle', label: 'Library name', fallback: '#ShowTitleByDefault' },
                     { key: 'CropToFill', label: 'Crop covers', fallback: '#CropToFill' }
                 ],
                 styles: [],
+                defaultCards: true,
                 defaultStyle: 'grid'
+            };
+
+            TitleCardsConfig.JELLYFIN = 'jellyfin';
+
+            // The default look: 'jellyfin', or the default style's key.
+            TitleCardsConfig.defaultLook = function () {
+                return TitleCardsConfig.defaultCards ? TitleCardsConfig.defaultStyle : TitleCardsConfig.JELLYFIN;
             };
 
             // The default-style gallery: one example card per style.
@@ -165,7 +183,11 @@
                     button.appendChild(image);
                     button.appendChild(name);
                     button.addEventListener('click', function () {
-                        TitleCardsConfig.defaultStyle = style.Key;
+                        TitleCardsConfig.defaultCards = !style.IsJellyfin;
+                        if (!style.IsJellyfin) {
+                            TitleCardsConfig.defaultStyle = style.Key;
+                        }
+
                         TitleCardsConfig.showGallery();
                     });
                     button.addEventListener('keydown', function (event) {
@@ -189,24 +211,37 @@
                 var plain = !document.querySelector('#ShowTitleByDefault').checked;
                 document.querySelectorAll('#TitleCardsStyleGrid .titleCardsStyle').forEach(function (button) {
                     var key = button.getAttribute('data-key');
-                    var checked = key === TitleCardsConfig.defaultStyle;
+                    var checked = key === TitleCardsConfig.defaultLook();
                     button.setAttribute('aria-checked', checked ? 'true' : 'false');
                     button.tabIndex = checked ? 0 : -1;
-                    button.querySelector('img').src = ApiClient.getUrl('TitleCards/Examples/' + key + (plain ? '-plain' : '') + '.jpg');
+                    // Jellyfin always draws the name on its own images.
+                    button.querySelector('img').src = ApiClient.getUrl('TitleCards/Examples/' + key
+                        + (key !== TitleCardsConfig.JELLYFIN && plain ? '-plain' : '') + '.jpg');
                 });
-                var selected = TitleCardsConfig.styles.filter(function (item) { return item.Key === TitleCardsConfig.defaultStyle; })[0];
+                var selected = TitleCardsConfig.styles.filter(function (item) { return item.Key === TitleCardsConfig.defaultLook(); })[0];
                 document.querySelector('#TitleCardsStyleHelp').textContent = (selected ? selected.Description + ' ' : '')
-                    + 'Examples show public domain artwork; cards use each library\'s own. Users can pick their own style. '
-                    + 'Poster styles show posters with their lettering; the text check applies to the other styles. '
-                    + 'Cards are built only for the styles in use.';
+                    + 'Users can pick their own, which applies in all their apps, including TV apps. Examples show public '
+                    + 'domain artwork; cards use each library\'s own. Poster styles show posters with their lettering; the '
+                    + 'text check applies to the other styles. Cards are built only for the styles in use.';
                 TitleCardsConfig.refreshUsers();
             };
 
-            // Choices as loaded, per user and key: '' = server default, 'true' = on, 'false' = off.
+            // Choices as loaded, per user and key: '' = the default set above, 'true' = on, 'false' = off,
+            // and for Look 'jellyfin' or a style's key.
             TitleCardsConfig.loaded = {};
 
             TitleCardsConfig.value = function (choice) {
                 return choice === null || choice === undefined ? '' : String(choice);
+            };
+
+            // A user's look as the table shows it.
+            TitleCardsConfig.lookOf = function (user) {
+                if (user.ShowTitleCards === false) {
+                    return TitleCardsConfig.JELLYFIN;
+                }
+
+                // Title cards chosen without a style of their own: the default style, chosen.
+                return user.Style || (user.ShowTitleCards === true ? TitleCardsConfig.defaultStyle : '');
             };
 
             TitleCardsConfig.selector = function (user, item) {
@@ -214,16 +249,16 @@
                 select.setAttribute('data-userid', user.UserId);
                 select.setAttribute('data-key', item.key);
                 select.setAttribute('aria-label', item.label + ' for ' + user.Name);
-                var options = item.styles
-                    ? [['', 'Server default']].concat(TitleCardsConfig.styles.map(function (style) { return [style.Key, style.Label]; }))
-                    : [['', 'Server default'], ['true', 'On'], ['false', 'Off']];
+                var options = item.look
+                    ? [['', TitleCardsConfig.defaultLabel(item)]].concat(TitleCardsConfig.styles.map(function (style) { return [style.Key, style.Label]; }))
+                    : [['', TitleCardsConfig.defaultLabel(item)], ['true', 'On'], ['false', 'Off']];
                 options.forEach(function (option) {
                     var element = document.createElement('option');
                     element.value = option[0];
                     element.textContent = option[1];
                     select.appendChild(element);
                 });
-                select.value = TitleCardsConfig.value(user[item.key]);
+                select.value = item.look ? TitleCardsConfig.lookOf(user) : TitleCardsConfig.value(user[item.key]);
                 return select;
             };
 
@@ -250,8 +285,8 @@
                         name.textContent = user.Name;
                         row.appendChild(name);
                         TitleCardsConfig.keys.forEach(function (item) {
-                            TitleCardsConfig.loaded[user.UserId][item.key] = TitleCardsConfig.value(user[item.key]);
                             var select = TitleCardsConfig.selector(user, item);
+                            TitleCardsConfig.loaded[user.UserId][item.key] = select.value;
                             select.addEventListener('change', function () {
                                 TitleCardsConfig.refreshUsers();
                             });
@@ -266,7 +301,15 @@
                 });
             };
 
-            // Whether a user's choice (or the server default it follows) is on.
+            // "Default (Grid)", "Default (On)": what a user who hasn't chosen gets, from the settings above.
+            TitleCardsConfig.defaultLabel = function (item) {
+                var value = item.look
+                    ? TitleCardsConfig.styleLabel(TitleCardsConfig.defaultLook())
+                    : (document.querySelector(item.fallback).checked ? 'On' : 'Off');
+                return 'Default (' + value + ')';
+            };
+
+            // Whether a user's choice (or the default it follows) is on.
             TitleCardsConfig.effective = function (select, item) {
                 return select.value === '' ? document.querySelector(item.fallback).checked : select.value === 'true';
             };
@@ -283,17 +326,23 @@
                 document.querySelectorAll('#TitleCardsUsers .titleCardsUser.member').forEach(function (row) {
                     var selects = row.querySelectorAll('select');
                     var userId = selects[0].getAttribute('data-userid');
+                    // Keep the "Default (...)" entries in step with the defaults above.
+                    selects.forEach(function (select) {
+                        var item = TitleCardsConfig.keys.filter(function (key) { return key.key === select.getAttribute('data-key'); })[0];
+                        select.options[0].textContent = TitleCardsConfig.defaultLabel(item);
+                    });
                     var changed = false;
                     var chosen = false;
                     selects.forEach(function (select) {
                         changed = changed || select.value !== TitleCardsConfig.loaded[userId][select.getAttribute('data-key')];
                         chosen = chosen || select.value !== '';
                     });
-                    var cards = TitleCardsConfig.effective(TitleCardsConfig.selectFor(row, 'ShowTitleCards'), TitleCardsConfig.keys[0]);
-                    var cropped = cards && TitleCardsConfig.effective(TitleCardsConfig.selectFor(row, 'CropToFill'), TitleCardsConfig.keys[3]);
-                    var style = TitleCardsConfig.selectFor(row, 'Style').value || TitleCardsConfig.defaultStyle;
+                    var look = TitleCardsConfig.selectFor(row, 'Look').value || TitleCardsConfig.defaultLook();
+                    var cards = look !== TitleCardsConfig.JELLYFIN;
+                    var cropped = cards && TitleCardsConfig.effective(TitleCardsConfig.selectFor(row, 'CropToFill'), TitleCardsConfig.keys[2]);
+                    var style = look;
                     // The other choices only matter to users who see cards.
-                    ['Style', 'ShowTitle', 'CropToFill'].forEach(function (key) {
+                    ['ShowTitle', 'CropToFill'].forEach(function (key) {
                         TitleCardsConfig.selectFor(row, key).disabled = !cards;
                     });
                     if (cards) {
@@ -320,7 +369,7 @@
                     }).join(', ') + '.' : '');
                 var empty = document.querySelector('#TitleCardsUsersEmpty');
                 if (empty) {
-                    empty.textContent = counts.shown ? '' : (onlyChosen && !query ? 'Every user follows the server defaults.' : 'No users match.');
+                    empty.textContent = counts.shown ? '' : (onlyChosen && !query ? 'Every user follows the defaults above.' : 'No users match.');
                     empty.style.display = counts.shown ? 'none' : '';
                 }
             };
@@ -328,10 +377,60 @@
             ['#TitleCardsUserSearch'].forEach(function (selector) {
                 document.querySelector(selector).addEventListener('input', function () { TitleCardsConfig.refreshUsers(); });
             });
-            ['#TitleCardsOnlyChosen', '#ShowTitleCardsByDefault', '#CropToFill'].forEach(function (selector) {
+            ['#TitleCardsOnlyChosen', '#CropToFill'].forEach(function (selector) {
                 document.querySelector(selector).addEventListener('change', function () { TitleCardsConfig.refreshUsers(); });
             });
             document.querySelector('#ShowTitleByDefault').addEventListener('change', function () { TitleCardsConfig.showGallery(); });
+
+            // Whether users can make their choices in the web client (Settings > Display).
+            TitleCardsConfig.showClientStatus = function () {
+                var box = document.querySelector('#TitleCardsClientStatus');
+                return ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('TitleCards/ClientStatus'), dataType: 'json' }).then(function (status) {
+                    box.innerHTML = '';
+                    box.classList.remove('warning');
+                    var text = document.createElement('div');
+                    box.appendChild(text);
+                    if (!status.ScriptAdded) {
+                        text.textContent = 'Users can\'t make their choices in the web client: the File Transformation plugin isn\'t '
+                            + 'installed (or didn\'t load at startup). Set them under Per-user choices below.';
+                    } else if (status.IsMissing) {
+                        box.classList.add('warning');
+                        text.textContent = 'On ' + new Date(status.LastMissing).toLocaleString() + ', a browser opened Settings > Display '
+                            + 'and found no place for the Title Cards choices, so users can\'t change them there. A Jellyfin web client '
+                            + 'update has probably changed that page. Set choices under Per-user choices below, and please report it ';
+                        var link = document.createElement('a');
+                        link.href = 'https://github.com/erstenor/jellyfin-plugin-title-cards/issues';
+                        link.target = '_blank';
+                        link.rel = 'noopener';
+                        link.textContent = 'on GitHub';
+                        text.appendChild(link);
+                        text.appendChild(document.createTextNode(', with these details:'));
+                        var detail = document.createElement('code');
+                        detail.textContent = status.MissingDetail || '';
+                        box.appendChild(detail);
+                    } else {
+                        box.hidden = true;
+                        return;
+                    }
+
+                    box.hidden = false;
+                }, function () {
+                    box.hidden = true;
+                });
+            };
+
+            document.querySelector('#TitleCardsRefresh').addEventListener('click', function () {
+                var button = this;
+                var result = document.querySelector('#TitleCardsRefreshResult');
+                button.disabled = true;
+                ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('TitleCards/Refresh') }).then(function () {
+                    result.textContent = 'Started. Cards update as each library is done.';
+                }, function () {
+                    result.textContent = 'Could not start the rebuild.';
+                }).finally(function () {
+                    window.setTimeout(function () { button.disabled = false; }, 5000);
+                });
+            });
 
             TitleCardsConfig.saveUsers = function () {
                 var saves = [];
@@ -347,10 +446,17 @@
                         }
 
                         changed = true;
-                        if (select.value === '') {
+                        if (key === 'Look') {
+                            if (select.value === '') {
+                                change.Reset.push('ShowTitleCards', 'Style');
+                            } else if (select.value === TitleCardsConfig.JELLYFIN) {
+                                change.ShowTitleCards = false;
+                            } else {
+                                change.ShowTitleCards = true;
+                                change.Style = select.value;
+                            }
+                        } else if (select.value === '') {
                             change.Reset.push(key);
-                        } else if (key === 'Style') {
-                            change[key] = select.value;
                         } else {
                             change[key] = select.value === 'true';
                         }
@@ -379,7 +485,9 @@
                         document.querySelector('#' + field).checked = !!config[field];
                     });
                     TitleCardsConfig.defaultStyle = (config.DefaultStyle || 'grid').toLowerCase();
+                    TitleCardsConfig.defaultCards = config.ShowTitleCardsByDefault !== false;
                     TitleCardsConfig.buildGallery();
+                    TitleCardsConfig.showClientStatus();
                     return TitleCardsConfig.loadUsers().then(function () {
                         TitleCardsConfig.showGallery();
                     });
@@ -395,6 +503,7 @@
                         config[field] = document.querySelector('#' + field).checked;
                     });
                     config.DefaultStyle = TitleCardsConfig.defaultStyle;
+                    config.ShowTitleCardsByDefault = TitleCardsConfig.defaultCards;
                     return TitleCardsConfig.saveUsers().then(function () {
                         return ApiClient.updatePluginConfiguration(TitleCardsConfig.pluginUniqueId, config);
                     });

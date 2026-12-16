@@ -52,7 +52,7 @@ public static class CardStyleRenderer
                 ? images.TextBoxesBothFits
                 : (candidate, size) => images.TextBoxes(candidate, size, cropToFill: true);
 
-        var placed = TilePicker.Pick(candidates, arrangements.Select(slots => slots.Select(slot => slot.Box).ToArray()), band, textBoxes);
+        var placed = TilePicker.Pick(candidates, arrangements.Select(slots => slots.Select(slot => slot.Box).ToArray()), band, textBoxes, images.LookAlike);
         if (placed.Count == 0)
         {
             return new StyledPick(style, [], fit, aspect);

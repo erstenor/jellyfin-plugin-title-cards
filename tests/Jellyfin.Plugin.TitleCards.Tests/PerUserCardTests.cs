@@ -316,6 +316,21 @@ public sealed class PerUserCardTests : IDisposable
     }
 
     [Fact]
+    public void TheSettingsPageWarnsOnlyWhileTheLatestBrowserFoundNoPlaceForTheChoices()
+    {
+        var status = new WebClientStatus();
+        Assert.False(status.IsMissing);
+
+        status.Report(shown: false, detail: "web 12.5.0; React page; fields: language");
+        Assert.True(status.IsMissing);
+        Assert.StartsWith("web 12.5.0", status.MissingDetail, StringComparison.Ordinal);
+
+        Thread.Sleep(20);
+        status.Report(shown: true, detail: null);
+        Assert.False(status.IsMissing); // seen working since
+    }
+
+    [Fact]
     public void StyleRequestsAreValidatedAndNormalised()
     {
         var current = new UserPreference { Style = "grid", ShowTitle = false };

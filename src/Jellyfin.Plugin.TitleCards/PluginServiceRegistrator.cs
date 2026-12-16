@@ -23,6 +23,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService(provider => provider.GetRequiredService<ChangeMonitor>());
         serviceCollection.AddSingleton<VariantImageStore>();
         serviceCollection.AddSingleton<UserPreferenceStore>();
+        serviceCollection.AddSingleton<Web.WebClientStatus>();
         serviceCollection.AddSingleton<VariantImageFilter>();
         serviceCollection.Configure<MvcOptions>(options => options.Filters.AddService<VariantImageFilter>());
     }

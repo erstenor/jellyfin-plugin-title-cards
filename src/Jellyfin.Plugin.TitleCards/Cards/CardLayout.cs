@@ -94,13 +94,15 @@ public static class TilePicker
     /// Text found in a candidate when drawn into a tile of the given size, in tile coordinates;
     /// null when the candidate's image cannot be used.
     /// </param>
+    /// <param name="sameImage">Whether two candidates show the same picture; null to allow repeats.</param>
     /// <returns>The chosen (candidate, tile box) pairs; empty when no layout can be filled.</returns>
     public static IReadOnlyList<(T Candidate, Box Tile)> Pick<T>(
         IReadOnlyList<T> candidates,
         Box band,
-        Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes)
+        Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes,
+        Func<T, T, bool>? sameImage = null)
         where T : class
-        => Pick(candidates, CardLayout.Layouts.OrderByDescending(entry => entry.Key).Select(entry => entry.Value), band, textBoxes);
+        => Pick(candidates, CardLayout.Layouts.OrderByDescending(entry => entry.Key).Select(entry => entry.Value), band, textBoxes, sameImage);
 
     /// <summary>
     /// Fills the first arrangement that can be filled, in candidate order.
@@ -113,17 +115,22 @@ public static class TilePicker
     /// Text found in a candidate when drawn into a box of the given size, in box coordinates;
     /// null when the candidate's image cannot be used.
     /// </param>
+    /// <param name="sameImage">
+    /// Whether two candidates show the same picture (say, two albums sharing one cover saved as
+    /// two files); such a candidate is skipped once the other is on the card. Null to allow repeats.
+    /// </param>
     /// <returns>The chosen (candidate, box) pairs; empty when no arrangement can be filled.</returns>
     public static IReadOnlyList<(T Candidate, Box Tile)> Pick<T>(
         IReadOnlyList<T> candidates,
         IEnumerable<Box[]> arrangements,
         Box? band,
-        Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes)
+        Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes,
+        Func<T, T, bool>? sameImage = null)
         where T : class
     {
         foreach (var layout in arrangements)
         {
-            var placed = Fill(candidates, layout, band, textBoxes);
+            var placed = Fill(candidates, layout, band, textBoxes, sameImage);
             if (placed.All(candidate => candidate is not null))
             {
                 return placed.Select((candidate, index) => (candidate!, layout[index])).ToList();
@@ -137,13 +144,19 @@ public static class TilePicker
         IReadOnlyList<T> candidates,
         Box[] layout,
         Box? band,
-        Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes)
+        Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes,
+        Func<T, T, bool>? sameImage)
         where T : class
     {
         var keepouts = layout.Select(tile => band is { } title ? CardLayout.Keepout(title, tile) : null).ToArray();
         var placed = new T?[layout.Length];
         foreach (var candidate in candidates.Take(MaxCandidates))
         {
+            if (sameImage is not null && placed.Any(other => other is not null && sameImage(other, candidate)))
+            {
+                continue;
+            }
+
             for (var position = 0; position < layout.Length; position++)
             {
                 if (placed[position] is not null)
