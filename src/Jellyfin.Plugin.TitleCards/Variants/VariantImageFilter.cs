@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.TitleCards.Cards;
 using Jellyfin.Plugin.TitleCards.Preferences;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
@@ -73,7 +74,7 @@ public sealed class VariantImageFilter : IAsyncResultFilter, IAsyncActionFilter
                 var userId = UserOf(context);
                 if (config is not null && userId != Guid.Empty && _preferences.ShowsTitleCards(userId, config.ShowTitleCardsByDefault))
                 {
-                    ApplyCards(items, config.ExcludedViewIds, _preferences.CropsToFill(userId, config.CropToFill));
+                    ApplyCards(items, config.ExcludedViewIds, _preferences.LookFor(userId, config));
                 }
             }
             catch (Exception ex)
@@ -90,8 +91,8 @@ public sealed class VariantImageFilter : IAsyncResultFilter, IAsyncActionFilter
     /// </summary>
     /// <param name="items">Items in a reply; only views have cards.</param>
     /// <param name="excluded">Views the admin left out.</param>
-    /// <param name="cropToFill">Use the cropped card where there is one.</param>
-    public void ApplyCards(IEnumerable<BaseItemDto> items, IReadOnlyCollection<Guid> excluded, bool cropToFill)
+    /// <param name="look">The user's look; where a view has no card in it, the nearest one it has.</param>
+    public void ApplyCards(IEnumerable<BaseItemDto> items, IReadOnlyCollection<Guid> excluded, CardLook look)
     {
         foreach (var item in items)
         {
@@ -100,9 +101,11 @@ public sealed class VariantImageFilter : IAsyncResultFilter, IAsyncActionFilter
                 continue;
             }
 
-            // Views with nothing to crop have no cropped card; everyone gets the one card there.
-            var tag = (cropToFill ? _store.TagFor(item.Id, VariantImageStore.CroppedCard) : null)
-                ?? _store.TagFor(item.Id, VariantImageStore.Card);
+            // Views with nothing to crop have no cropped card, and a style that couldn't be filled
+            // from a view's artwork (or isn't built yet) has none at all: fall back to the nearest.
+            var tag = look.WithFallbacks()
+                .Select(fallback => _store.TagFor(item.Id, fallback.Variant))
+                .FirstOrDefault(found => found is not null);
             if (tag is null)
             {
                 continue;

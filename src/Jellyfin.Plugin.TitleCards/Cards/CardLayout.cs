@@ -85,7 +85,7 @@ public static class TilePicker
     public const int MaxCandidates = 60;
 
     /// <summary>
-    /// Fills the largest layout possible, in candidate order.
+    /// Fills the largest grid layout possible, in candidate order.
     /// </summary>
     /// <typeparam name="T">Candidate type.</typeparam>
     /// <param name="candidates">Candidates, most preferred first.</param>
@@ -100,10 +100,29 @@ public static class TilePicker
         Box band,
         Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes)
         where T : class
+        => Pick(candidates, CardLayout.Layouts.OrderByDescending(entry => entry.Key).Select(entry => entry.Value), band, textBoxes);
+
+    /// <summary>
+    /// Fills the first arrangement that can be filled, in candidate order.
+    /// </summary>
+    /// <typeparam name="T">Candidate type.</typeparam>
+    /// <param name="candidates">Candidates, most preferred first.</param>
+    /// <param name="arrangements">Arrangements of image boxes, most preferred first.</param>
+    /// <param name="band">The title band in card coordinates; null when no text needs keeping out.</param>
+    /// <param name="textBoxes">
+    /// Text found in a candidate when drawn into a box of the given size, in box coordinates;
+    /// null when the candidate's image cannot be used.
+    /// </param>
+    /// <returns>The chosen (candidate, box) pairs; empty when no arrangement can be filled.</returns>
+    public static IReadOnlyList<(T Candidate, Box Tile)> Pick<T>(
+        IReadOnlyList<T> candidates,
+        IEnumerable<Box[]> arrangements,
+        Box? band,
+        Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes)
+        where T : class
     {
-        foreach (var count in CardLayout.Layouts.Keys.OrderByDescending(count => count))
+        foreach (var layout in arrangements)
         {
-            var layout = CardLayout.Layouts[count];
             var placed = Fill(candidates, layout, band, textBoxes);
             if (placed.All(candidate => candidate is not null))
             {
@@ -117,11 +136,11 @@ public static class TilePicker
     private static T?[] Fill<T>(
         IReadOnlyList<T> candidates,
         Box[] layout,
-        Box band,
+        Box? band,
         Func<T, (int Width, int Height), IReadOnlyList<Box>?> textBoxes)
         where T : class
     {
-        var keepouts = layout.Select(tile => CardLayout.Keepout(band, tile)).ToArray();
+        var keepouts = layout.Select(tile => band is { } title ? CardLayout.Keepout(title, tile) : null).ToArray();
         var placed = new T?[layout.Length];
         foreach (var candidate in candidates.Take(MaxCandidates))
         {

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Jellyfin.Plugin.TitleCards.Cards;
+using Jellyfin.Plugin.TitleCards.Configuration;
 
 namespace Jellyfin.Plugin.TitleCards.Preferences;
 
@@ -17,6 +19,26 @@ public sealed class UserPreference
     /// user's cards; null follows the server default.
     /// </summary>
     public bool? CropToFill { get; set; }
+
+    /// <summary>
+    /// Gets or sets the user's card style (a <see cref="CardStyles"/> key); null follows the server default.
+    /// </summary>
+    public string? Style { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the user's cards carry the library name; null follows the server default.
+    /// </summary>
+    public bool? ShowTitle { get; set; }
+
+    /// <summary>Gets a value indicating whether every choice follows the server default.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsUnset => ShowTitleCards is null && CropToFill is null && Style is null && ShowTitle is null;
+
+    /// <summary>
+    /// A copy of these choices.
+    /// </summary>
+    /// <returns>The copy.</returns>
+    public UserPreference Copy() => new() { ShowTitleCards = ShowTitleCards, CropToFill = CropToFill, Style = Style, ShowTitle = ShowTitle };
 }
 
 /// <summary>
@@ -54,9 +76,7 @@ public sealed class UserPreferenceStore
     {
         lock (_lock)
         {
-            return Preferences.TryGetValue(userId, out var preference)
-                ? new UserPreference { ShowTitleCards = preference.ShowTitleCards, CropToFill = preference.CropToFill }
-                : new UserPreference();
+            return Preferences.TryGetValue(userId, out var preference) ? preference.Copy() : new UserPreference();
         }
     }
 
@@ -77,6 +97,22 @@ public sealed class UserPreferenceStore
     public bool CropsToFill(Guid userId, bool serverDefault) => Get(userId).CropToFill ?? serverDefault;
 
     /// <summary>
+    /// What a user's cards look like: their own choices, with the server's defaults for the rest.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <param name="config">The plugin settings, holding the defaults.</param>
+    /// <returns>The look.</returns>
+    public CardLook LookFor(Guid userId, PluginConfiguration config)
+    {
+        var preference = Get(userId);
+        var fallback = config.GetDefaultLook();
+        return new CardLook(
+            CardStyles.Parse(preference.Style) ?? fallback.Style,
+            preference.CropToFill ?? fallback.CropToFill,
+            preference.ShowTitle ?? fallback.ShowTitle);
+    }
+
+    /// <summary>
     /// Saves a user's choices.
     /// </summary>
     /// <param name="userId">The user.</param>
@@ -85,13 +121,13 @@ public sealed class UserPreferenceStore
     {
         lock (_lock)
         {
-            if (preference.ShowTitleCards is null && preference.CropToFill is null)
+            if (preference.IsUnset)
             {
                 Preferences.Remove(userId);
             }
             else
             {
-                Preferences[userId] = new UserPreference { ShowTitleCards = preference.ShowTitleCards, CropToFill = preference.CropToFill };
+                Preferences[userId] = preference.Copy();
             }
 
             var path = _path();

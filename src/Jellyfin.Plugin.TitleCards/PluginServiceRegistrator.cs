@@ -18,7 +18,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         serviceCollection.AddSingleton<CandidateSource>();
         serviceCollection.AddSingleton<TitleCardService>();
-        serviceCollection.AddHostedService<ChangeMonitor>();
+        // One instance, both run as a hosted service and asked for by the API when choices change.
+        serviceCollection.AddSingleton<ChangeMonitor>();
+        serviceCollection.AddHostedService(provider => provider.GetRequiredService<ChangeMonitor>());
         serviceCollection.AddSingleton<VariantImageStore>();
         serviceCollection.AddSingleton<UserPreferenceStore>();
         serviceCollection.AddSingleton<VariantImageFilter>();

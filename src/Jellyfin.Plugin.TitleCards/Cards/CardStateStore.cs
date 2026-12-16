@@ -35,6 +35,15 @@ public sealed class CardRecord
     /// </summary>
     public int Format { get; set; }
 
+    /// <summary>
+    /// Gets or sets the card versions (<see cref="CardLook.Variant"/> names) the plugin has tried
+    /// to build for the view in the current format, whether or not it could.
+    /// </summary>
+    public string[] Attempted { get; set; } = [];
+
+    /// <summary>Gets or sets the card versions it saved.</summary>
+    public string[] Built { get; set; } = [];
+
     /// <summary>Gets or sets when the view was last handled.</summary>
     public DateTime CheckedAt { get; set; }
 }
@@ -47,9 +56,10 @@ public sealed class CardStateStore
 {
     /// <summary>
     /// The current card format. 1: per-user cards (0.2). 2: every card drawn with covers whole,
-    /// plus a cropped version where cropping changes it (0.3).
+    /// plus a cropped version where cropping changes it (0.3). 3: card styles, built for the looks
+    /// users have chosen (0.4).
     /// </summary>
-    public const int CurrentFormat = 2;
+    public const int CurrentFormat = 3;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -64,29 +74,27 @@ public sealed class CardStateStore
     public CardStateStore(string dataFolder) => _path = Path.Combine(dataFolder, "title-cards-state.json");
 
     /// <summary>
-    /// Whether a view needs a card: never handled, given a card that is no longer stored, or
-    /// empty when last checked (a new library is usually seen before its first scan fills it).
-    /// Views whose images were all rejected wait for the nightly refresh, so the text detector
-    /// isn't rerun on them every check.
+    /// Which of the wanted card versions a view still needs: those never tried for it, and those
+    /// saved but since deleted; every one when the view is new, was built in an older format, or
+    /// was empty when last checked (a new library is usually seen before its first scan fills it).
+    /// Versions tried without success (all images rejected, or too few for the style) wait for the
+    /// nightly refresh, so the text detector isn't rerun on them every check.
     /// </summary>
     /// <param name="viewId">The view.</param>
-    /// <param name="hasCard">Whether a card is stored for it.</param>
-    /// <returns>True when the view needs a card.</returns>
-    public bool NeedsCard(Guid viewId, bool hasCard)
+    /// <param name="wanted">The versions users need (<see cref="CardLook.Variant"/> names).</param>
+    /// <param name="isStored">Whether a version is stored for the view.</param>
+    /// <returns>The versions to build.</returns>
+    public IReadOnlyList<string> VariantsToBuild(Guid viewId, IEnumerable<string> wanted, Func<string, bool> isStored)
     {
         lock (_lock)
         {
-            if (!Records.TryGetValue(viewId, out var record))
+            if (!Records.TryGetValue(viewId, out var record) || record.Format < CurrentFormat || record.Candidates == 0)
             {
-                return true;
+                return [.. wanted];
             }
 
-            if (hasCard && record.Format < CurrentFormat)
-            {
-                return true;
-            }
-
-            return !hasCard && (!record.Skipped || record.Candidates == 0);
+            return [.. wanted.Where(variant => !record.Attempted.Contains(variant)
+                || (record.Built.Contains(variant) && !isStored(variant)))];
         }
     }
 
@@ -94,20 +102,34 @@ public sealed class CardStateStore
     /// Records what the plugin did for a view.
     /// </summary>
     /// <param name="view">The view.</param>
-    /// <param name="tiles">Names of the items in the tiles; empty when skipped.</param>
+    /// <param name="tiles">Names of the items on the card; empty when nothing was built.</param>
     /// <param name="candidates">How many candidate images the view had.</param>
-    public void Record(BaseItem view, IEnumerable<string> tiles, int candidates)
+    /// <param name="attempted">The versions tried this time.</param>
+    /// <param name="built">The versions saved this time.</param>
+    /// <param name="merge">Add to what was recorded before (a run for missing versions only) rather than replace it.</param>
+    public void Record(BaseItem view, IEnumerable<string> tiles, int candidates, IEnumerable<string> attempted, IEnumerable<string> built, bool merge = false)
     {
         var names = tiles.ToArray();
+        var tried = attempted.ToHashSet(StringComparer.Ordinal);
+        var saved = built.ToHashSet(StringComparer.Ordinal);
         lock (_lock)
         {
+            if (merge && Records.TryGetValue(view.Id, out var previous) && previous.Format == CurrentFormat)
+            {
+                saved.UnionWith(previous.Built.Where(variant => !tried.Contains(variant)));
+                tried.UnionWith(previous.Attempted);
+                names = names.Length > 0 ? names : previous.Tiles;
+            }
+
             Records[view.Id] = new CardRecord
             {
                 Title = view.Name,
                 Tiles = names,
-                Skipped = names.Length == 0,
+                Skipped = saved.Count == 0,
                 Candidates = candidates,
                 Format = CurrentFormat,
+                Attempted = [.. tried.Order(StringComparer.Ordinal)],
+                Built = [.. saved.Order(StringComparer.Ordinal)],
                 CheckedAt = DateTime.UtcNow,
             };
             Save();

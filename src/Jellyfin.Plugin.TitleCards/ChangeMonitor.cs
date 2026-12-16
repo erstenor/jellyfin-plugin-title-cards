@@ -9,7 +9,8 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.TitleCards;
 
 /// <summary>
-/// Builds missing cards shortly after a user's home settings change or a library is added.
+/// Builds missing cards shortly after a user's home settings change, a library is added, or
+/// someone picks a card look no one had before.
 /// </summary>
 /// <remarks>
 /// Changing Home &gt; Library Folders gives that user a new combined view for the new combination
@@ -47,6 +48,11 @@ public sealed class ChangeMonitor : IHostedService, IDisposable
     {
         _userManager.OnUserUpdated += OnUserUpdated;
         _libraryManager.ItemAdded += OnItemAdded;
+        if (Plugin.Instance is { } plugin)
+        {
+            plugin.ConfigurationChanged += OnConfigurationChanged;
+        }
+
         return Task.CompletedTask;
     }
 
@@ -55,6 +61,11 @@ public sealed class ChangeMonitor : IHostedService, IDisposable
     {
         _userManager.OnUserUpdated -= OnUserUpdated;
         _libraryManager.ItemAdded -= OnItemAdded;
+        if (Plugin.Instance is { } plugin)
+        {
+            plugin.ConfigurationChanged -= OnConfigurationChanged;
+        }
+
         lock (_lock)
         {
             _pending?.Cancel();
@@ -72,7 +83,15 @@ public sealed class ChangeMonitor : IHostedService, IDisposable
         }
     }
 
+    /// <summary>
+    /// Builds any card a user's new choices need (a style no one used before), shortly after
+    /// they're saved; until then the user sees the nearest card there is.
+    /// </summary>
+    public void ChoicesChanged() => Schedule("card choices changed");
+
     private void OnUserUpdated(object? sender, GenericEventArgs<User> e) => Schedule("user settings changed");
+
+    private void OnConfigurationChanged(object? sender, MediaBrowser.Model.Plugins.BasePluginConfiguration e) => Schedule("server defaults changed");
 
     private void OnItemAdded(object? sender, ItemChangeEventArgs e)
     {

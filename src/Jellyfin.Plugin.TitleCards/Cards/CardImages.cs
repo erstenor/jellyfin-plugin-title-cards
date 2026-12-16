@@ -18,7 +18,7 @@ public sealed class CardImages : IDisposable
     private readonly TextDetector? _detector;
     private readonly ILogger _logger;
     private readonly Dictionary<CardCandidate, SKBitmap?> _sources = [];
-    private readonly Dictionary<(CardCandidate, int, int, bool), SKBitmap> _tiles = [];
+    private readonly Dictionary<(CardCandidate, int, int, int), SKBitmap> _tiles = [];
     private readonly Dictionary<(CardCandidate, int, int, bool), IReadOnlyList<Box>?> _text = [];
 
     /// <summary>
@@ -105,6 +105,17 @@ public sealed class CardImages : IDisposable
     /// <param name="cropToFill">Crop square and portrait art to fill the tile.</param>
     /// <returns>The tile image; null when the image cannot be used.</returns>
     public SKBitmap? Tile(CardCandidate candidate, (int Width, int Height) size, bool cropToFill)
+        => Tile(candidate, size, TileFit.Auto, cropToFill);
+
+    /// <summary>
+    /// A candidate fitted to a tile size.
+    /// </summary>
+    /// <param name="candidate">The candidate.</param>
+    /// <param name="size">Tile size.</param>
+    /// <param name="fit">How the style fits images.</param>
+    /// <param name="cropToFill">With <see cref="TileFit.Auto"/>, crop square and portrait art to fill the tile.</param>
+    /// <returns>The tile image; null when the image cannot be used.</returns>
+    public SKBitmap? Tile(CardCandidate candidate, (int Width, int Height) size, TileFit fit, bool cropToFill)
     {
         var source = Source(candidate);
         if (source is null)
@@ -113,16 +124,55 @@ public sealed class CardImages : IDisposable
         }
 
         // Shapes close to the tile's are cropped either way, so both fits share one tile.
-        var crop = cropToFill && CardRenderer.CropChangesFit((source.Width, source.Height), size);
-        var key = (candidate, size.Width, size.Height, crop);
+        var mode = fit switch
+        {
+            TileFit.Crop => 1,
+            TileFit.Whole => 2,
+            _ => cropToFill && CardRenderer.CropChangesFit((source.Width, source.Height), size) ? 1 : 0,
+        };
+        var key = (candidate, size.Width, size.Height, mode);
         if (_tiles.TryGetValue(key, out var tile))
         {
             return tile;
         }
 
-        tile = CardRenderer.FitTile(source, size, crop);
+        tile = CardRenderer.FitTile(source, size, cropToFill: mode == 1, whole: mode == 2);
         _tiles[key] = tile;
         return tile;
+    }
+
+    /// <summary>
+    /// Whether a candidate's image loads (and has the shape the candidate requires).
+    /// </summary>
+    /// <param name="candidate">The candidate.</param>
+    /// <returns>True when it can be drawn.</returns>
+    public bool IsUsable(CardCandidate candidate) => Source(candidate) is not null;
+
+    /// <summary>
+    /// A candidate's image, as loaded (at most 1920 pixels wide).
+    /// </summary>
+    /// <param name="candidate">The candidate.</param>
+    /// <returns>The image; null when it cannot be used. Owned by this cache.</returns>
+    public SKBitmap? SourceOf(CardCandidate candidate) => Source(candidate);
+
+    /// <summary>
+    /// The typical shape (width/height) of a list of candidates' images: the median of the first
+    /// few that load, so a library of albums gets square slots and one of films gets 2:3 ones.
+    /// </summary>
+    /// <param name="candidates">Candidates, most preferred first.</param>
+    /// <param name="sample">How many images to look at.</param>
+    /// <returns>The shape, between 1:2 and 2:1; 2:3 when nothing loads.</returns>
+    public float TypicalAspect(IEnumerable<CardCandidate> candidates, int sample = 9)
+    {
+        var aspects = candidates
+            .Take(sample * 3)
+            .Select(Source)
+            .OfType<SKBitmap>()
+            .Take(sample)
+            .Select(image => (float)image.Width / image.Height)
+            .Order()
+            .ToList();
+        return aspects.Count == 0 ? 2f / 3 : Math.Clamp(aspects[aspects.Count / 2], 0.5f, 2f);
     }
 
     /// <inheritdoc />

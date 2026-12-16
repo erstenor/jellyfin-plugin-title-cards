@@ -89,8 +89,9 @@ public sealed class CandidateSource
     /// <param name="view">The view.</param>
     /// <param name="user">A user who can see the view.</param>
     /// <param name="excludeSports">Skip sports listings for Live TV.</param>
+    /// <param name="posters">Prefer posters and covers over backdrops (for poster styles).</param>
     /// <returns>The candidates.</returns>
-    public IReadOnlyList<CardCandidate> ForView(Folder view, User user, bool excludeSports)
+    public IReadOnlyList<CardCandidate> ForView(Folder view, User user, bool excludeSports, bool posters = false)
     {
         var type = ViewType(view);
         if (type == "livetv")
@@ -100,25 +101,25 @@ public sealed class CandidateSource
 
         if (type == "boxsets")
         {
-            return Collections(view, user);
+            return Collections(view, user, posters);
         }
 
         if (type == "playlists")
         {
-            return Playlists(view, user);
+            return Playlists(view, user, posters);
         }
 
         if (IsRecordingLibrary(view))
         {
             // Use the recordings' own images first, then top up from what is airing so a
             // near-empty recording library still fills the card.
-            var own = UniqueByName(ImageCandidates(Sample(view, user, RecordingItemTypes)), shuffle: false);
+            var own = UniqueByName(ImageCandidates(Sample(view, user, RecordingItemTypes), posters), shuffle: false);
             return UniqueByName([.. own, .. LiveTv(user, excludeSports)], shuffle: false);
         }
 
         var itemTypes = SourceItemTypes.GetValueOrDefault(type, DefaultItemTypes);
         var items = Sample(view, user, itemTypes).Select(BookFor).DistinctBy(item => item.Id);
-        return UniqueByName(ImageCandidates(items), shuffle: false);
+        return UniqueByName(ImageCandidates(items, posters), shuffle: false);
     }
 
     /// <summary>
@@ -176,18 +177,29 @@ public sealed class CandidateSource
     }
 
     /// <summary>
-    /// One image per item: backdrops and landscape images ahead of other shapes, each group shuffled.
-    /// Episodes are named after their series so one show cannot fill the card.
+    /// One image per item, each group shuffled. Backdrops and landscape images come ahead of other
+    /// shapes; with <paramref name="posters"/>, posters and covers (portrait or square primary
+    /// images) come first instead. Episodes are named after their series so one show cannot fill
+    /// the card.
     /// </summary>
     /// <param name="items">Items.</param>
+    /// <param name="posters">Prefer posters and covers.</param>
     /// <returns>Candidates.</returns>
-    public static List<CardCandidate> ImageCandidates(IEnumerable<BaseItem> items)
+    public static List<CardCandidate> ImageCandidates(IEnumerable<BaseItem> items, bool posters = false)
     {
         var landscape = new List<CardCandidate>();
         var other = new List<CardCandidate>();
         foreach (var item in items)
         {
             var name = item is Episode episode && !string.IsNullOrEmpty(episode.SeriesName) ? episode.SeriesName : item.Name;
+            var primary = item.GetImageInfo(ImageType.Primary, 0);
+            var primaryIsLandscape = primary is not null && primary.Width > 0 && primary.Height > 0 && (double)primary.Width / primary.Height > 1.3;
+            if (posters && primary is not null && !primaryIsLandscape)
+            {
+                other.Add(new CardCandidate(item.Id, name, primary.Path));
+                continue;
+            }
+
             var backdrops = item.GetImages(ImageType.Backdrop).ToList();
             if (backdrops.Count > 0)
             {
@@ -195,19 +207,18 @@ public sealed class CandidateSource
                 continue;
             }
 
-            var primary = item.GetImageInfo(ImageType.Primary, 0);
             if (primary is null)
             {
                 continue;
             }
 
             var candidate = new CardCandidate(item.Id, name, primary.Path);
-            (primary.Width > 0 && primary.Height > 0 && (double)primary.Width / primary.Height > 1.3 ? landscape : other).Add(candidate);
+            (primaryIsLandscape ? landscape : other).Add(candidate);
         }
 
         Random.Shared.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(landscape));
         Random.Shared.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(other));
-        return [.. landscape, .. other];
+        return posters ? [.. other, .. landscape] : [.. landscape, .. other];
     }
 
     /// <summary>
@@ -266,7 +277,7 @@ public sealed class CandidateSource
             .Select(entry => new CardCandidate(entry.program.Id, entry.program.Name, entry.image!.Path, RequireLandscape: true)));
     }
 
-    private List<CardCandidate> Collections(Folder view, User user)
+    private List<CardCandidate> Collections(Folder view, User user, bool posters)
     {
         // Few collections have their own backdrop, so add the films inside them. Take one image
         // per collection in turn so one large collection cannot fill the card.
@@ -274,7 +285,7 @@ public sealed class CandidateSource
         foreach (var boxSet in Sample(view, user, [BaseItemKind.BoxSet]).OfType<Folder>())
         {
             var members = boxSet.GetChildren(user, true).Take(200);
-            var group = ImageCandidates([boxSet, .. members]);
+            var group = ImageCandidates([boxSet, .. members], posters);
             if (group.Count > 0)
             {
                 groups.Add(group);
@@ -284,7 +295,7 @@ public sealed class CandidateSource
         return Interleave(groups);
     }
 
-    private List<CardCandidate> Playlists(Folder view, User user)
+    private List<CardCandidate> Playlists(Folder view, User user, bool posters)
     {
         // A playlist's own image is a mosaic of album covers that Jellyfin makes, which looks
         // busy in a collage tile. Use the art behind its contents instead: artists' backdrops,
@@ -295,10 +306,10 @@ public sealed class CandidateSource
             var members = playlist.GetLinkedChildren().Where(member => member.IsVisible(user)).ToList();
             Random.Shared.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(members));
             var art = members.Take(200).SelectMany(ArtFor).DistinctBy(item => item.Id).ToList();
-            var group = ImageCandidates(art);
+            var group = ImageCandidates(art, posters);
             if (group.Count == 0)
             {
-                group = ImageCandidates([playlist]);
+                group = ImageCandidates([playlist], posters);
             }
 
             if (group.Count > 0)

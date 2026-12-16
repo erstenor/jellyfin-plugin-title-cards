@@ -113,7 +113,7 @@ public sealed class PerUserCardTests : IDisposable
         var excludedView = new BaseItemDto { Id = excluded, ImageTags = new Dictionary<ImageType, string> { [ImageType.Primary] = "jellyfin" } };
         var movie = new BaseItemDto { Id = Guid.NewGuid(), ImageTags = new Dictionary<ImageType, string> { [ImageType.Primary] = "movie" } };
 
-        filter.ApplyCards([view, liveTv, excludedView, movie], [excluded], cropToFill: false);
+        filter.ApplyCards([view, liveTv, excludedView, movie], [excluded], CardLook.Default);
 
         Assert.StartsWith("tc-card-", view.ImageTags[ImageType.Primary], StringComparison.Ordinal);
         Assert.False(view.ImageBlurHashes.ContainsKey(ImageType.Primary));
@@ -135,9 +135,9 @@ public sealed class PerUserCardTests : IDisposable
         BaseItemDto Dto(Guid id) => new() { Id = id, ImageTags = new Dictionary<ImageType, string> { [ImageType.Primary] = "jellyfin" } };
 
         var (wholeBooks, wholeMovies) = (Dto(books), Dto(movies));
-        filter.ApplyCards([wholeBooks, wholeMovies], [], cropToFill: false);
+        filter.ApplyCards([wholeBooks, wholeMovies], [], CardLook.Default);
         var (croppedBooks, croppedMovies) = (Dto(books), Dto(movies));
-        filter.ApplyCards([croppedBooks, croppedMovies], [], cropToFill: true);
+        filter.ApplyCards([croppedBooks, croppedMovies], [], new CardLook(CardStyle.Grid, true, true));
 
         Assert.Equal(store.TagFor(books, VariantImageStore.Card), wholeBooks.ImageTags![ImageType.Primary]);
         Assert.Equal(store.TagFor(books, VariantImageStore.CroppedCard), croppedBooks.ImageTags![ImageType.Primary]);
@@ -182,17 +182,17 @@ public sealed class PerUserCardTests : IDisposable
         => Assert.Equal(changes, Jellyfin.Plugin.TitleCards.Cards.CardRenderer.CropChangesFit((width, height), (tileWidth, tileHeight)));
 
     [Fact]
-    public void CardsFromBeforeCroppedVersionsAreRebuiltOnce()
+    public void CardsFromEarlierFormatsAreRebuiltOnce()
     {
         var path = Path.Combine(_root, "title-cards-state.json");
         var old = Guid.NewGuid();
         Directory.CreateDirectory(_root);
-        File.WriteAllText(path, "{\"" + old + "\": {\"Title\": \"Books\", \"Tiles\": [\"A\"], \"Candidates\": 10, \"Format\": 1}}");
+        File.WriteAllText(path, "{\"" + old + "\": {\"Title\": \"Books\", \"Tiles\": [\"A\"], \"Candidates\": 10, \"Format\": 2}}");
         var state = new CardStateStore(_root);
 
-        Assert.True(state.NeedsCard(old, hasCard: true));
-        state.Record(new MediaBrowser.Controller.Entities.Folder { Id = old, Name = "Books" }, ["A"], 10);
-        Assert.False(state.NeedsCard(old, hasCard: true));
+        Assert.Equal(["card"], state.VariantsToBuild(old, ["card"], _ => true));
+        state.Record(new MediaBrowser.Controller.Entities.Folder { Id = old, Name = "Books" }, ["A"], 10, ["card"], ["card"]);
+        Assert.Empty(state.VariantsToBuild(old, ["card"], _ => true));
     }
 
     [Fact]
@@ -204,6 +204,7 @@ public sealed class PerUserCardTests : IDisposable
 
         Assert.True(store.ShowsTitleCards(user, serverDefault: true));
         store.Set(user, new UserPreference { ShowTitleCards = false });
+        Assert.DoesNotContain("IsUnset", File.ReadAllText(path), StringComparison.Ordinal); // computed, not saved
 
         var reloaded = new UserPreferenceStore(() => path);
         Assert.False(reloaded.ShowsTitleCards(user, serverDefault: true));
@@ -213,13 +214,10 @@ public sealed class PerUserCardTests : IDisposable
     }
 
     [Fact]
-    public void ViewsNeedACardUntilOneIsStoredOrNoneCouldBeBuilt()
+    public void NewViewsNeedEveryLook()
     {
         var state = new CardStateStore(_root);
-        var unseen = Guid.NewGuid();
-
-        Assert.True(state.NeedsCard(unseen, hasCard: false));
-        Assert.True(state.NeedsCard(unseen, hasCard: true));
+        Assert.Equal(["card", "fanplain"], state.VariantsToBuild(Guid.NewGuid(), ["card", "fanplain"], _ => true));
     }
 
     [Fact]
@@ -230,14 +228,116 @@ public sealed class PerUserCardTests : IDisposable
         var rejected = new MediaBrowser.Controller.Entities.Folder { Id = Guid.NewGuid(), Name = "Logos everywhere" };
         var carded = new MediaBrowser.Controller.Entities.Folder { Id = Guid.NewGuid(), Name = "Movies" };
 
-        state.Record(empty, [], candidates: 0);
-        state.Record(rejected, [], candidates: 40);
-        state.Record(carded, ["A", "B"], candidates: 40);
+        state.Record(empty, [], 0, ["card"], []);
+        state.Record(rejected, [], 40, ["card"], []);
+        state.Record(carded, ["A", "B"], 40, ["card"], ["card"]);
 
-        Assert.True(state.NeedsCard(empty.Id, hasCard: false));
-        Assert.False(state.NeedsCard(rejected.Id, hasCard: false));
-        Assert.False(state.NeedsCard(carded.Id, hasCard: true));
-        Assert.True(state.NeedsCard(carded.Id, hasCard: false)); // its card was deleted
+        Assert.Equal(["card"], state.VariantsToBuild(empty.Id, ["card"], _ => false));
+        Assert.Empty(state.VariantsToBuild(rejected.Id, ["card"], _ => false));
+        Assert.Empty(state.VariantsToBuild(carded.Id, ["card"], _ => true));
+        Assert.Equal(["card"], state.VariantsToBuild(carded.Id, ["card"], _ => false)); // its card was deleted
+    }
+
+    [Fact]
+    public void ANewlyChosenLookIsBuiltOnceAndAddedToTheRecord()
+    {
+        var state = new CardStateStore(_root);
+        var movies = new MediaBrowser.Controller.Entities.Folder { Id = Guid.NewGuid(), Name = "Movies" };
+        state.Record(movies, ["A"], 40, ["card"], ["card"]);
+
+        // A user picks the fan without the title; only that is missing.
+        Assert.Equal(["fanplain"], state.VariantsToBuild(movies.Id, ["card", "fanplain"], _ => true));
+        state.Record(movies, ["B"], 40, ["fanplain"], ["fanplain"], merge: true);
+        Assert.Empty(state.VariantsToBuild(movies.Id, ["card", "fanplain"], _ => true));
+
+        // A look that couldn't be filled waits for the nightly refresh instead of being retried.
+        state.Record(movies, [], 40, ["posterwall"], [], merge: true);
+        Assert.Empty(state.VariantsToBuild(movies.Id, ["card", "fanplain", "posterwall"], _ => true));
+        Assert.Equal(["card"], state.VariantsToBuild(movies.Id, ["card", "fanplain"], variant => variant != "card"));
+    }
+
+    [Fact]
+    public async Task UsersGetTheirLookOrTheNearestCardTheViewHas()
+    {
+        var store = Store();
+        var movies = Guid.NewGuid();
+        await store.SaveAsync(movies, "card", [1], CancellationToken.None);
+        await store.SaveAsync(movies, "fanplain", [2], CancellationToken.None);
+        await store.SaveAsync(movies, "cardplain", [3], CancellationToken.None);
+        var filter = new VariantImageFilter(store, new UserPreferenceStore(() => Path.Combine(_root, "prefs.json")), NullLogger<VariantImageFilter>.Instance);
+        string TagFor(CardLook look)
+        {
+            var dto = new BaseItemDto { Id = movies, ImageTags = new Dictionary<ImageType, string> { [ImageType.Primary] = "jellyfin" } };
+            filter.ApplyCards([dto], [], look);
+            return dto.ImageTags[ImageType.Primary];
+        }
+
+        Assert.Equal(store.TagFor(movies, "fanplain"), TagFor(new CardLook(CardStyle.Fan, false, false)));
+        Assert.Equal(store.TagFor(movies, "fanplain"), TagFor(new CardLook(CardStyle.Fan, true, false))); // nothing to crop
+        Assert.Equal(store.TagFor(movies, "cardplain"), TagFor(new CardLook(CardStyle.Scatter, false, false))); // not built yet
+        Assert.Equal(store.TagFor(movies, "card"), TagFor(new CardLook(CardStyle.Scatter, false, true)));
+    }
+
+    [Fact]
+    public void LooksCombineUserChoicesWithServerDefaults()
+    {
+        var preferences = new UserPreferenceStore(() => Path.Combine(_root, "prefs.json"));
+        var config = new Jellyfin.Plugin.TitleCards.Configuration.PluginConfiguration { DefaultStyle = "scatter", ShowTitleByDefault = false, CropToFill = true };
+        var user = Guid.NewGuid();
+
+        Assert.Equal(new CardLook(CardStyle.Scatter, true, false), preferences.LookFor(user, config));
+        preferences.Set(user, new UserPreference { Style = "fan", ShowTitle = true });
+        Assert.Equal(new CardLook(CardStyle.Fan, true, true), preferences.LookFor(user, config));
+
+        // An unknown style (say, from a newer version) follows the server default.
+        preferences.Set(user, new UserPreference { Style = "hologram" });
+        Assert.Equal(CardStyle.Scatter, preferences.LookFor(user, config).Style);
+        config.DefaultStyle = "nonsense";
+        Assert.Equal(CardStyle.Grid, preferences.LookFor(user, config).Style);
+    }
+
+    [Fact]
+    public void SettingsSerializeTheWayJellyfinStoresAndServesThem()
+    {
+        var config = new Jellyfin.Plugin.TitleCards.Configuration.PluginConfiguration { DefaultStyle = "fan", ShowTitleByDefault = false };
+
+        // The settings page reads them as JSON (a computed look in here once broke that with a cycle)...
+        var json = System.Text.Json.JsonSerializer.Serialize(config);
+        var fromJson = System.Text.Json.JsonSerializer.Deserialize<Jellyfin.Plugin.TitleCards.Configuration.PluginConfiguration>(json)!;
+        Assert.Equal(("fan", false), (fromJson.DefaultStyle, fromJson.ShowTitleByDefault));
+
+        // ...and Jellyfin keeps them on disk as XML.
+        var xml = new System.Xml.Serialization.XmlSerializer(typeof(Jellyfin.Plugin.TitleCards.Configuration.PluginConfiguration));
+        using var writer = new StringWriter();
+        xml.Serialize(writer, config);
+        using var reader = new StringReader(writer.ToString());
+        var fromXml = (Jellyfin.Plugin.TitleCards.Configuration.PluginConfiguration)xml.Deserialize(reader)!;
+        Assert.Equal(new CardLook(CardStyle.Fan, false, false), fromXml.GetDefaultLook());
+    }
+
+    [Fact]
+    public void StyleRequestsAreValidatedAndNormalised()
+    {
+        var current = new UserPreference { Style = "grid", ShowTitle = false };
+        Assert.False(new Jellyfin.Plugin.TitleCards.Api.PreferenceRequest { Style = "hologram" }.IsValid);
+
+        var fan = new Jellyfin.Plugin.TitleCards.Api.PreferenceRequest { Style = "Fan" }.ApplyTo(current);
+        Assert.Equal(("fan", (bool?)false), (fan.Style, fan.ShowTitle));
+
+        var reset = new Jellyfin.Plugin.TitleCards.Api.PreferenceRequest { Reset = ["Style", "ShowTitle"] }.ApplyTo(current);
+        Assert.True(reset.IsUnset);
+    }
+
+    [Fact]
+    public async Task StoredVariantsAreListed()
+    {
+        var store = Store();
+        var view = Guid.NewGuid();
+        await store.SaveAsync(view, "card", [1], CancellationToken.None);
+        await store.SaveAsync(view, "fancrop", [2], CancellationToken.None);
+
+        Assert.Equal(["card", "fancrop"], store.Variants(view).Order());
+        Assert.Empty(store.Variants(Guid.NewGuid()));
     }
 
     [Theory]

@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
+using Jellyfin.Plugin.TitleCards.Cards;
 using Jellyfin.Plugin.TitleCards.Preferences;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
@@ -8,27 +10,30 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyfin.Plugin.TitleCards.Api;
 
 /// <summary>
-/// The signed-in user's Title Cards choice, and the web client script that shows it in
-/// Settings &gt; Display.
+/// The signed-in user's Title Cards choices, the styles and their example images, and the web
+/// client script that shows the choices in Settings &gt; Display.
 /// </summary>
 [ApiController]
 [Route("TitleCards")]
-public class TitleCardsController : ControllerBase
+public partial class TitleCardsController : ControllerBase
 {
     private const string UserIdClaim = "Jellyfin-UserId";
 
     private readonly UserPreferenceStore _preferences;
     private readonly IUserManager _userManager;
+    private readonly ChangeMonitor _monitor;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TitleCardsController"/> class.
     /// </summary>
     /// <param name="preferences">Per-user choices.</param>
     /// <param name="userManager">User manager.</param>
-    public TitleCardsController(UserPreferenceStore preferences, IUserManager userManager)
+    /// <param name="monitor">Builds cards for newly chosen looks.</param>
+    public TitleCardsController(UserPreferenceStore preferences, IUserManager userManager, ChangeMonitor monitor)
     {
         _preferences = preferences;
         _userManager = userManager;
+        _monitor = monitor;
     }
 
     /// <summary>
@@ -55,6 +60,12 @@ public class TitleCardsController : ControllerBase
             CropToFill = preference.CropToFill ?? config.CropToFill,
             CropIsDefault = preference.CropToFill is null,
             ServerCropDefault = config.CropToFill,
+            Style = CardStyles.Info(_preferences.LookFor(userId, config).Style).Key,
+            StyleIsDefault = CardStyles.Parse(preference.Style) is null,
+            ServerStyle = CardStyles.Info(config.GetDefaultLook().Style).Key,
+            ShowTitle = preference.ShowTitle ?? config.ShowTitleByDefault,
+            TitleIsDefault = preference.ShowTitle is null,
+            ServerShowTitle = config.ShowTitleByDefault,
         };
     }
 
@@ -73,7 +84,13 @@ public class TitleCardsController : ControllerBase
             return Unauthorized();
         }
 
+        if (!request.IsValid)
+        {
+            return BadRequest("Unknown style");
+        }
+
         _preferences.Set(userId, request.ApplyTo(_preferences.Get(userId)));
+        _monitor.ChoicesChanged();
         return GetPreference();
     }
 
@@ -93,6 +110,8 @@ public class TitleCardsController : ControllerBase
                 Name = user.Username,
                 ShowTitleCards = _preferences.Get(user.Id).ShowTitleCards,
                 CropToFill = _preferences.Get(user.Id).CropToFill,
+                Style = CardStyles.Parse(_preferences.Get(user.Id).Style) is { } style ? CardStyles.Info(style).Key : null,
+                ShowTitle = _preferences.Get(user.Id).ShowTitle,
             })
             .ToList();
 
@@ -113,8 +132,51 @@ public class TitleCardsController : ControllerBase
             return NotFound();
         }
 
+        if (!request.IsValid)
+        {
+            return BadRequest("Unknown style");
+        }
+
         _preferences.Set(userId, request.ApplyTo(_preferences.Get(userId)));
+        _monitor.ChoicesChanged();
         return NoContent();
+    }
+
+    /// <summary>
+    /// The card styles, in the order the settings show them.
+    /// </summary>
+    /// <returns>Each style's key, name and description.</returns>
+    [HttpGet("Styles")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IEnumerable<StyleDto>> GetStyles()
+        => CardStyles.All.Select(info => new StyleDto { Key = info.Key, Label = info.Label, Description = info.Description }).ToList();
+
+    /// <summary>
+    /// An example card for a style, drawn from public domain artwork, for the settings pages.
+    /// </summary>
+    /// <param name="name">"&lt;style&gt;.jpg", or "&lt;style&gt;-plain.jpg" for the version without the library name.</param>
+    /// <returns>The image.</returns>
+    [HttpGet("Examples/{name}")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult GetExample([FromRoute] string name)
+    {
+        var match = ExampleName().Match(name);
+        if (!match.Success || CardStyles.Parse(match.Groups[1].Value) is null)
+        {
+            return NotFound();
+        }
+
+        var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("examples." + name);
+        if (stream is null)
+        {
+            return NotFound();
+        }
+
+        Response.Headers.CacheControl = "public, max-age=86400";
+        return File(stream, "image/jpeg");
     }
 
     /// <summary>
@@ -133,6 +195,24 @@ public class TitleCardsController : ControllerBase
 
     private Guid? CurrentUser()
         => Guid.TryParse(User.FindFirst(UserIdClaim)?.Value, out var userId) && userId != Guid.Empty ? userId : null;
+
+    [GeneratedRegex("^([a-z]+)(-plain)?\\.jpg$")]
+    private static partial Regex ExampleName();
+}
+
+/// <summary>
+/// A card style as the settings pages show it.
+/// </summary>
+public sealed class StyleDto
+{
+    /// <summary>Gets or sets the style's key, as saved in choices.</summary>
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the style's name.</summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets one line on what it looks like.</summary>
+    public string Description { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -157,6 +237,24 @@ public sealed class PreferenceDto
 
     /// <summary>Gets or sets a value indicating whether users who haven't chosen get cropped covers.</summary>
     public bool ServerCropDefault { get; set; }
+
+    /// <summary>Gets or sets the user's card style (a key from TitleCards/Styles).</summary>
+    public string Style { get; set; } = "grid";
+
+    /// <summary>Gets or sets a value indicating whether that comes from the server default.</summary>
+    public bool StyleIsDefault { get; set; }
+
+    /// <summary>Gets or sets the style for users who haven't chosen.</summary>
+    public string ServerStyle { get; set; } = "grid";
+
+    /// <summary>Gets or sets a value indicating whether the user's cards carry the library name.</summary>
+    public bool ShowTitle { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether that comes from the server default.</summary>
+    public bool TitleIsDefault { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether cards carry the library name for users who haven't chosen.</summary>
+    public bool ServerShowTitle { get; set; }
 }
 
 /// <summary>
@@ -175,6 +273,12 @@ public sealed class UserPreferenceDto
 
     /// <summary>Gets or sets the crop choice; null follows the server default.</summary>
     public bool? CropToFill { get; set; }
+
+    /// <summary>Gets or sets the style choice; null follows the server default.</summary>
+    public string? Style { get; set; }
+
+    /// <summary>Gets or sets the library-name choice; null follows the server default.</summary>
+    public bool? ShowTitle { get; set; }
 }
 
 /// <summary>
@@ -189,8 +293,20 @@ public sealed class PreferenceRequest
     /// <summary>Gets or sets whether the user's cards crop covers to fill their tiles.</summary>
     public bool? CropToFill { get; set; }
 
-    /// <summary>Gets or sets the fields to return to the server default ("ShowTitleCards", "CropToFill").</summary>
+    /// <summary>Gets or sets the card style (a key from TitleCards/Styles).</summary>
+    public string? Style { get; set; }
+
+    /// <summary>Gets or sets whether the user's cards carry the library name.</summary>
+    public bool? ShowTitle { get; set; }
+
+    /// <summary>
+    /// Gets or sets the fields to return to the server default ("ShowTitleCards", "CropToFill",
+    /// "Style", "ShowTitle").
+    /// </summary>
     public string[]? Reset { get; set; }
+
+    /// <summary>Gets a value indicating whether the style, if given, is one the plugin knows.</summary>
+    public bool IsValid => Style is null || CardStyles.Parse(Style) is not null;
 
     /// <summary>
     /// Applies these changes to a user's current choices.
@@ -204,6 +320,8 @@ public sealed class PreferenceRequest
         {
             ShowTitleCards = Resets(nameof(ShowTitleCards)) ? null : ShowTitleCards ?? current.ShowTitleCards,
             CropToFill = Resets(nameof(CropToFill)) ? null : CropToFill ?? current.CropToFill,
+            Style = Resets(nameof(Style)) ? null : (CardStyles.Parse(Style) is { } style ? CardStyles.Info(style).Key : current.Style),
+            ShowTitle = Resets(nameof(ShowTitle)) ? null : ShowTitle ?? current.ShowTitle,
         };
     }
 }

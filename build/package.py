@@ -32,9 +32,10 @@ OWNER = "erstenor"
 OVERVIEW = "Collage title cards for every home-screen library"
 DESCRIPTION = (
     "Builds each home-screen library image as a collage of that library's own artwork, with the library "
-    "name drawn the way Jellyfin draws it. Covers every library, Live TV, recordings and grouped views, "
-    "refreshes nightly, and keeps logos and lettering out from behind the title (text detection on Linux "
-    "x64/ARM64)."
+    "name drawn the way Jellyfin draws it. Each user picks one of eight styles (grid, slices, scatter, "
+    "cascade, fan, cover flow, poster slices, poster wall), with or without the library name. Covers every "
+    "library, Live TV, recordings and grouped views, refreshes nightly, and keeps logos and lettering out "
+    "from behind the title (text detection on Linux x64/ARM64)."
 )
 IMAGE_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/main/src/Jellyfin.Plugin.TitleCards/logo.png"
 FILES = [

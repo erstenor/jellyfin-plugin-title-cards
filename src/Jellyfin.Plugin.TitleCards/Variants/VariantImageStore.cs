@@ -85,6 +85,27 @@ public sealed class VariantImageStore
     }
 
     /// <summary>
+    /// The variants stored for a view.
+    /// </summary>
+    /// <param name="viewId">The view.</param>
+    /// <returns>Variant names.</returns>
+    public IReadOnlyList<string> Variants(Guid viewId)
+    {
+        var folder = FolderOf(viewId);
+        if (!HasAny(viewId) || !Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        return [.. Directory.EnumerateFiles(folder)
+            .Where(path => Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+            .Select(Path.GetFileNameWithoutExtension)
+            .OfType<string>()
+            .Where(IsValidVariant)
+            .Distinct()];
+    }
+
+    /// <summary>
     /// Stores (or replaces) a view's variant.
     /// </summary>
     /// <param name="viewId">The view.</param>

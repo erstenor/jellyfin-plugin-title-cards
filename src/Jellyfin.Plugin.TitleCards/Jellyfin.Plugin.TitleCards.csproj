@@ -35,6 +35,7 @@
     <EmbeddedResource Include="Configuration\configPage.html" />
     <EmbeddedResource Include="Web\title-cards-client.js" LogicalName="title-cards-client.js" />
     <EmbeddedResource Include="Models\text-detection.onnx" LogicalName="text-detection.onnx" />
+    <EmbeddedResource Include="Examples\*.jpg" LogicalName="examples.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

@@ -31,8 +31,16 @@ public static class CardRenderer
 
     private static readonly SKFontStyle TitleStyle = new(SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
 
-    private static readonly Lazy<SKTypeface> TitleTypeface = new(
+    private static readonly Lazy<SKTypeface> SystemTitleTypeface = new(
         () => SKTypeface.FromFamilyName("sans-serif", TitleStyle) ?? SKTypeface.Default);
+
+    /// <summary>
+    /// Gets or sets a typeface to use instead of the system's bold sans-serif. Only for drawing the
+    /// settings pages' example cards on machines whose sans-serif isn't DejaVu Sans.
+    /// </summary>
+    internal static SKTypeface? TitleTypefaceOverride { get; set; }
+
+    private static SKTypeface TitleTypeface => TitleTypefaceOverride ?? SystemTitleTypeface.Value;
 
     // Fallback typeface per character, or null when no installed font has it.
     private static readonly ConcurrentDictionary<int, SKTypeface?> Fallbacks = new();
@@ -58,8 +66,9 @@ public static class CardRenderer
     /// <param name="image">The source image.</param>
     /// <param name="size">The tile size.</param>
     /// <param name="cropToFill">Crop every image to fill the tile, whatever its shape.</param>
+    /// <param name="whole">Show every image whole, whatever its shape (wins over <paramref name="cropToFill"/>).</param>
     /// <returns>A new bitmap of exactly the tile size.</returns>
-    public static SKBitmap FitTile(SKBitmap image, (int Width, int Height) size, bool cropToFill = false)
+    public static SKBitmap FitTile(SKBitmap image, (int Width, int Height) size, bool cropToFill = false, bool whole = false)
     {
         var tile = new SKBitmap(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         using var canvas = new SKCanvas(tile);
@@ -67,7 +76,7 @@ public static class CardRenderer
         using var sampling = new SKPaint { IsAntialias = true };
         var options = new SKSamplingOptions(SKCubicResampler.Mitchell);
 
-        if (cropToFill || !CropChangesFit((image.Width, image.Height), size))
+        if (!whole && (cropToFill || !CropChangesFit((image.Width, image.Height), size)))
         {
             DrawCropped(canvas, image, target, options);
             return tile;
@@ -85,9 +94,9 @@ public static class CardRenderer
         var scale = Math.Min((float)size.Width / image.Width, (float)size.Height / image.Height);
         var width = image.Width * scale;
         var height = image.Height * scale;
-        var whole = SKRect.Create((size.Width - width) / 2, (size.Height - height) / 2, width, height);
+        var placed = SKRect.Create((size.Width - width) / 2, (size.Height - height) / 2, width, height);
         using var source = SKImage.FromBitmap(image);
-        canvas.DrawImage(source, whole, options);
+        canvas.DrawImage(source, placed, options);
         return tile;
     }
 
@@ -139,6 +148,17 @@ public static class CardRenderer
             canvas.DrawBitmap(image, tile.Left, tile.Top);
         }
 
+        DarkenAndTitle(canvas, title);
+        return card;
+    }
+
+    /// <summary>
+    /// Darkens the whole card and draws the title over it, as Jellyfin does.
+    /// </summary>
+    /// <param name="canvas">The card's canvas.</param>
+    /// <param name="title">The view name.</param>
+    public static void DarkenAndTitle(SKCanvas canvas, string title)
+    {
         using (var darken = new SKPaint { Color = SKColors.Black.WithAlpha(DarkenAlpha), Style = SKPaintStyle.Fill })
         {
             canvas.DrawRect(0, 0, CardLayout.Width, CardLayout.Height, darken);
@@ -150,8 +170,6 @@ public static class CardRenderer
         {
             canvas.DrawText(text, x, layout.Baseline, SKTextAlign.Left, font, paint);
         }
-
-        return card;
     }
 
     /// <summary>
@@ -172,7 +190,7 @@ public static class CardRenderer
     /// </summary>
     private static List<(string Text, SKTypeface Typeface, bool Missing)> SplitRuns(string title)
     {
-        var primary = TitleTypeface.Value;
+        var primary = TitleTypeface;
         var runs = new List<(string Text, SKTypeface Typeface, bool Missing)>();
         var text = new StringBuilder();
         (SKTypeface Typeface, bool Missing)? current = null;
@@ -211,7 +229,7 @@ public static class CardRenderer
         return runs;
     }
 
-    private static void DrawCropped(SKCanvas canvas, SKBitmap image, SKRect target, SKSamplingOptions options)
+    internal static void DrawCropped(SKCanvas canvas, SKBitmap image, SKRect target, SKSamplingOptions options)
     {
         // Centre crop to the target's shape, like ImageOps.fit / Jellyfin's thumbnail crop.
         var targetRatio = target.Width / target.Height;
@@ -257,7 +275,7 @@ public static class CardRenderer
                 x += font.MeasureText(text);
             }
 
-            using var primary = NewFont(TitleTypeface.Value, size);
+            using var primary = NewFont(TitleTypeface, size);
             Baseline = (CardLayout.Height / 2f) + (primary.Metrics.XHeight / 2);
         }
 
