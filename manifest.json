@@ -3,6 +3,14 @@
     "guid": "c99c31b2-247e-4280-85a2-824757735f02",
     "versions": [
       {
+        "version": "0.5.0.0",
+        "changelog": "Jellyfin's images is now a choice in the library images gallery (Settings > Display and the plugin's settings page), replacing the separate Show title cards switch; admins can make it the default to make title cards opt-in. A card no longer shows the same picture twice when two items store it as separate files. Defaults are labelled with their current value (Default (Grid)), and the Display page says when a choice follows the admin's default. The settings page warns if a web client update hides the Display page choices, and has a Rebuild all cards now button. Tested on Jellyfin 12.4.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/erstenor/jellyfin-plugin-title-cards/releases/download/v0.5.0.0/title-cards_0.5.0.0.zip",
+        "checksum": "04dc60c09c4c07040365be2a9e9fbee4",
+        "timestamp": "2026-12-16T18:06:35Z"
+      },
+      {
         "version": "0.4.0.0",
         "changelog": "Card styles: each user picks one of eight styles for their title cards (grid, slices, scatter, cascade, fan, cover flow, poster slices, poster wall) from a gallery of examples in Settings > Display, and whether cards carry the library name; admins set the defaults and per-user choices on the plugin's settings page. Poster styles use posters and covers (square slots for albums); only the looks in use are built, a new one within about 20 seconds of being chosen. Tested on Jellyfin 12.2 and 12.4.",
         "targetAbi": "12.2.0.0",
